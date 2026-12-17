@@ -18,7 +18,10 @@ namespace VrcAvatarChecker
         internal PlatformComparison(VRCAvatarDescriptor d)
         {
             var list = d.customExpressions && d.expressionParameters ? d.expressionParameters.parameters : null;
-            parameters = (list ?? new Param[0]).Select(p => (p.name, p.valueType.ToString(), p.networkSynced)).ToArray();
+            // Sync slots are assigned in order among synced parameters only, so local-only
+            // parameters must not shift the comparison.
+            parameters = (list ?? new Param[0]).Where(p => p != null && p.networkSynced)
+                .Select(p => (p.name, p.valueType.ToString(), p.networkSynced)).ToArray();
             var a = d.GetComponent<Animator>();
             if (!a || !a.avatar || !a.avatar.isValid || !a.isHuman) return;
             foreach (var bone in new[] { HumanBodyBones.Head, HumanBodyBones.LeftHand, HumanBodyBones.RightHand,
@@ -55,7 +58,6 @@ namespace VrcAvatarChecker
             {
                 var a = i < parameters.Length ? parameters[i] : default;
                 var b = i < next.parameters.Length ? next.parameters[i] : default;
-                if (!a.synced && !b.synced) continue;
                 if (a.type != b.type || a.synced != b.synced)
                     mismatches.Add($"#{i+1} {a.name} {a.type} ({(a.synced ? "Synced" : "—")}) / {b.name} {b.type} ({(b.synced ? "Synced" : "—")})");
                 else if (a.name != b.name) names.Add($"#{i+1} {a.name} / {b.name}");

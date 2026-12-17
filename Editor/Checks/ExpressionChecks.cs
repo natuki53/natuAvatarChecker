@@ -109,9 +109,11 @@ namespace VrcAvatarChecker
                     CheckReference(ctx, asset, label, c.parameter?.name, false);
                     int axes = c.type == Control.ControlType.RadialPuppet ? 1 :
                         c.type == Control.ControlType.TwoAxisPuppet ? 2 : c.type == Control.ControlType.FourAxisPuppet ? 4 : 0;
+                    // Entries beyond the control type's axes stay serialized after a type change,
+                    // but the inspector hides them and VRChat ignores them.
                     if (c.subParameters != null)
-                        for (int i = 0; i < c.subParameters.Length; i++)
-                            CheckReference(ctx, asset, label + $" [{i + 1}]", c.subParameters[i]?.name, i < axes);
+                        for (int i = 0; i < System.Math.Min(axes, c.subParameters.Length); i++)
+                            CheckReference(ctx, asset, label + $" [{i + 1}]", c.subParameters[i]?.name, true);
                     if (c.type != Control.ControlType.SubMenu) continue;
                     if (!c.subMenu)
                         ctx.AddAsset(CheckSeverity.Warn, Cat, Tr($"サブメニューが未設定です: {label}", $"Missing submenu for {label}."),

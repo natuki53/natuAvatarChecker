@@ -96,6 +96,21 @@ namespace VrcAvatarChecker.Tests
             Assert.IsTrue(report.Metrics.Any(m => m.value.Contains("Synced ON")));
         }
 
+        [Test]
+        public void HiddenSubParametersLeftByTypeChangeAreIgnored()
+        {
+            parameters.parameters[0].valueType = Parameters.ValueType.Float;
+            // Changed from a puppet: the stale entries remain serialized but are not shown.
+            menu.controls.Add(new Menu.Control { name = "Toggle", type = Menu.Control.ControlType.Toggle,
+                subParameters = new[] { new Menu.Control.Parameter { name = "OldAxis" } } });
+            menu.controls.Add(new Menu.Control { name = "Stick", type = Menu.Control.ControlType.TwoAxisPuppet,
+                subParameters = new[] { new Menu.Control.Parameter { name = "Hat" }, new Menu.Control.Parameter { name = "Hat" },
+                    new Menu.Control.Parameter { name = "OldUp" }, new Menu.Control.Parameter { name = "OldDown" } } });
+            Assert.AreEqual(0, Run(ExpressionChecks.Run).ErrorCount);
+            menu.controls[1].subParameters[1].name = "Missing";
+            Assert.AreEqual(1, Run(ExpressionChecks.Run).ErrorCount);
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void AnchorOverrideUsesProcessedValues(bool unified)
@@ -413,6 +428,37 @@ namespace VrcAvatarChecker.Tests
             Assert.AreEqual(1, report.InfoCount);
             p.parameters[0].valueType = Parameters.ValueType.Float;
             snapshot.Compare(root, options, report);
+            Assert.AreEqual(1, report.WarnCount);
+        }
+
+        [Test]
+        public void CrossPlatformSlotsSkipLocalOnlyParameters()
+        {
+            parameters.parameters = new[]
+            {
+                new Parameters.Parameter { name = "Hat", networkSynced = true, valueType = Parameters.ValueType.Bool },
+                new Parameters.Parameter { name = "Local", networkSynced = false, valueType = Parameters.ValueType.Int },
+                new Parameters.Parameter { name = "Size", networkSynced = true, valueType = Parameters.ValueType.Float },
+            };
+            var other = Own(new GameObject("Other")).AddComponent<VRCAvatarDescriptor>();
+            var p = Own(ScriptableObject.CreateInstance<Parameters>());
+            other.customExpressions = true;
+            other.expressionParameters = p;
+            p.parameters = new[]
+            {
+                new Parameters.Parameter { name = "Hat", networkSynced = true, valueType = Parameters.ValueType.Bool },
+                new Parameters.Parameter { name = "Size", networkSynced = true, valueType = Parameters.ValueType.Float },
+            };
+            var options = new CheckOptions { ApplyNdmf = false, ComparisonAvatar = other.gameObject };
+            var report = new AvatarCheckReport("Test", "Test");
+            new PlatformComparison(avatar).Compare(root, options, report);
+            Assert.AreEqual(0, report.WarnCount);
+            Assert.AreEqual(0, report.InfoCount);
+
+            // Swapping the synced order still moves values to different slots.
+            p.parameters = new[] { p.parameters[1], p.parameters[0] };
+            report = new AvatarCheckReport("Test", "Test");
+            new PlatformComparison(avatar).Compare(root, options, report);
             Assert.AreEqual(1, report.WarnCount);
         }
     }

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Dynamics.Contact.Components;
@@ -97,7 +98,7 @@ namespace VrcAvatarChecker.Tests
         }
 
         [Test]
-        public void HiddenSubParametersLeftByTypeChangeAreIgnored()
+        public void UndefinedHiddenSubParametersAreSdkErrors()
         {
             parameters.parameters[0].valueType = Parameters.ValueType.Float;
             // Changed from a puppet: the stale entries remain serialized but are not shown.
@@ -106,8 +107,22 @@ namespace VrcAvatarChecker.Tests
             menu.controls.Add(new Menu.Control { name = "Stick", type = Menu.Control.ControlType.TwoAxisPuppet,
                 subParameters = new[] { new Menu.Control.Parameter { name = "Hat" }, new Menu.Control.Parameter { name = "Hat" },
                     new Menu.Control.Parameter { name = "OldUp" }, new Menu.Control.Parameter { name = "OldDown" } } });
-            Assert.AreEqual(0, Run(ExpressionChecks.Run).ErrorCount);
-            menu.controls[1].subParameters[1].name = "Missing";
+            var report = Run(ExpressionChecks.Run);
+            Assert.AreEqual(3, report.ErrorCount);
+            foreach (var name in new[] { "OldAxis", "OldUp", "OldDown" })
+                Assert.IsTrue(report.Items.Any(i => i.message.Contains(name) && i.hint.Contains("SDK")));
+        }
+
+        [Test]
+        public void HiddenBoolIsNotAnAxisAndDoesNotAppearInMetrics()
+        {
+            var control = new Menu.Control { name = "Switch", type = Menu.Control.ControlType.Toggle,
+                subParameters = new[] { new Menu.Control.Parameter { name = "Hat" }, new Menu.Control.Parameter { name = "" } } };
+            menu.controls.Add(control);
+            var report = Run(ExpressionChecks.Run);
+            Assert.IsEmpty(report.Items);
+            Assert.IsFalse(report.Metrics.Any(m => m.value.Contains("Synced ON")));
+            control.type = Menu.Control.ControlType.RadialPuppet;
             Assert.AreEqual(1, Run(ExpressionChecks.Run).ErrorCount);
         }
 
@@ -265,6 +280,51 @@ namespace VrcAvatarChecker.Tests
             Assert.AreEqual(blocked ? 2 : 0, report.InfoCount);
         }
 
+        [TestCase(false, true, false, false)]
+        [TestCase(true, false, false, false)]
+        [TestCase(true, true, false, true)]
+        [TestCase(false, true, true, false)]
+        [TestCase(true, true, true, true)]
+        public void FxPhysBoneNeedsBothFirstAndCurrentLayerMasks(bool first, bool current, bool useTree, bool expected)
+        {
+            var hair = Child("Hair");
+            Child("End", hair);
+            hair.AddComponent<VRCPhysBone>().isAnimated = false;
+            AvatarMask Mask(bool enabled)
+            {
+                var mask = Own(new AvatarMask { transformCount = 1 });
+                mask.SetTransformPath(0, "Hair");
+                mask.SetTransformActive(0, enabled);
+                return mask;
+            }
+
+            var controller = Own(new AnimatorController());
+            controller.AddLayer("Base");
+            controller.AddLayer("Move");
+            var layers = controller.layers;
+            foreach (var layer in layers) Own(layer.stateMachine);
+            layers[0].avatarMask = Mask(first);
+            layers[1].avatarMask = Mask(current);
+            layers[1].defaultWeight = 1;
+            var clip = Own(new AnimationClip());
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Hair", typeof(Transform), "m_LocalPosition.x"),
+                AnimationCurve.Linear(0, 0, 1, 1));
+            var state = Own(layers[1].stateMachine.AddState("Move"));
+            if (useTree)
+            {
+                var tree = Own(new BlendTree());
+                tree.AddChild(clip);
+                state.motion = tree;
+            }
+            else state.motion = clip;
+            controller.layers = layers;
+            avatar.customizeAnimationLayers = true;
+            avatar.baseAnimationLayers = new[] { new VRCAvatarDescriptor.CustomAnimLayer {
+                type = VRCAvatarDescriptor.AnimLayerType.FX, isDefault = false, animatorController = controller } };
+            var report = Run(ctx => { AnimatorChecks.Run(ctx); PhysBoneChecks.Run(ctx); });
+            Assert.AreEqual(expected, report.Items.Any(i => i.message.Contains("Is Animated")));
+        }
+
         [Test]
         public void AvatarMaskBlocksAddedChildBonesWithoutOwnEntry()
         {
@@ -360,6 +420,27 @@ namespace VrcAvatarChecker.Tests
             smr.localBounds = new Bounds(new Vector3(0.5f, 0, 0.5f), tooSmall ? Vector3.one * 0.1f : Vector3.one * 1.1f);
             var report = Run(MaterialChecks.Run);
             Assert.AreEqual(tooSmall, report.Items.Any(i => i.message.Contains("Bounds") || i.message.Contains("bounds")));
+        }
+
+        [TestCase(1f, 0.1f, true)]
+        [TestCase(100f, 0.1f, true)]
+        [TestCase(0.01f, 0.003f, false)]
+        [TestCase(1f, 0.003f, false)]
+        public void BoundsToleranceUsesWorldUnits(float rootScale, float excess, bool expected)
+        {
+            var smr = Child("Sleeve").AddComponent<SkinnedMeshRenderer>();
+            var bone = Child("Shoulder").transform;
+            bone.localScale = new Vector3(rootScale, 1, 1);
+            var mesh = Own(new Mesh());
+            mesh.vertices = new[] { Vector3.zero, Vector3.right * (0.1f + excess), Vector3.up * 0.05f };
+            mesh.triangles = new[] { 0, 1, 2 };
+            mesh.bindposes = new[] { bone.worldToLocalMatrix * smr.transform.localToWorldMatrix };
+            mesh.boneWeights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1 }, 3).ToArray();
+            smr.sharedMesh = mesh;
+            smr.bones = new[] { bone };
+            smr.rootBone = bone;
+            smr.localBounds = new Bounds(Vector3.zero, new Vector3(0.2f / rootScale, 0.2f, 0.2f));
+            Assert.AreEqual(expected, Run(MaterialChecks.Run).Items.Any(i => i.message.Contains("Bounds") || i.message.Contains("bounds")));
         }
 
         [Test]

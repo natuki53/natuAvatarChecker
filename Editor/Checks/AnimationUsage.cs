@@ -54,11 +54,11 @@ namespace VrcAvatarChecker
         }
 
         internal void Motion(CheckContext ctx, Layer layer, AvatarMask mask, string state, Motion motion,
-            Dictionary<AnimationClip, AnimationClip> overrides)
+            Dictionary<AnimationClip, AnimationClip> overrides, AvatarMask fxMask = null)
         {
             if (motion is BlendTree tree)
             {
-                foreach (var child in tree.children) Motion(ctx, layer, mask, state, child.motion, overrides);
+                foreach (var child in tree.children) Motion(ctx, layer, mask, state, child.motion, overrides, fxMask);
                 return;
             }
             if (!(motion is AnimationClip clip)) return;
@@ -87,7 +87,8 @@ namespace VrcAvatarChecker
                     if (mesh && mesh.GetBlendShapeIndex(b.propertyName.Substring("blendShape.".Length)) < 0)
                         Missing($"{path} / {b.propertyName}", state, clip);
                 }
-                if (b.type == typeof(Transform) && !string.IsNullOrEmpty(path) && Allows(mask, path))
+                if (b.type == typeof(Transform) && !string.IsNullOrEmpty(path) &&
+                    Allows(mask, path) && (fxMask == mask || Allows(fxMask, path)))
                 {
                     AnimatedBones.Add(target);
                     if (layer == Layer.Gesture) gesturePaths.Add(path);

@@ -152,8 +152,12 @@ namespace VrcAvatarChecker
             var bounds = smr.localBounds;
             // BakeMesh(true) yields vertices in renderer local space; false would include the
             // renderer scale again. The culling bounds are relative to the root bone when present.
-            var toBounds = (smr.rootBone ? smr.rootBone : smr.transform).worldToLocalMatrix * smr.transform.localToWorldMatrix;
-            bounds.Expand(0.01f);
+            var worldToBounds = (smr.rootBone ? smr.rootBone : smr.transform).worldToLocalMatrix;
+            var toBounds = worldToBounds * smr.transform.localToWorldMatrix;
+            // Each matrix row gives the local units per world metre along a face normal.
+            // Expand adds to the full size, so 1 cm keeps a 5 mm tolerance on each side.
+            float Units(int axis) => ((Vector3)worldToBounds.GetRow(axis)).magnitude;
+            bounds.Expand(new Vector3(Units(0), Units(1), Units(2)) * 0.01f);
             var baked = new Mesh();
             try
             {

@@ -29,6 +29,14 @@ namespace VrcAvatarChecker
     {
         public static bool IsAvailable => SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
 
+        internal static Bounds PrepareCapture(AvatarWorkspace workspace)
+        {
+            // Both sets of images share the disposable copy, including when NDMF is off.
+            foreach (var r in workspace.Copy.GetComponentsInChildren<Renderer>(false))
+                if (r.enabled && AvatarPaths.EditorOnly(r.transform)) r.enabled = false;
+            return AvatarBounds(workspace.Copy);
+        }
+
         /// <summary>アバターの見た目の範囲（メッシュのレンダラーだけで計算）。</summary>
         public static Bounds AvatarBounds(GameObject root)
         {

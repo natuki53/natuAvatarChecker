@@ -16,7 +16,7 @@ namespace VrcAvatarChecker
         public static void Run(CheckContext ctx)
         {
             var renderers = ctx.Copy.GetComponentsInChildren<Renderer>(true)
-                .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
+                .Where(r => (r is SkinnedMeshRenderer || r is MeshRenderer) && !AvatarPaths.EditorOnly(r.transform))
                 .ToList();
 
             var predictions = new Dictionary<Material, FallbackPrediction>();
@@ -155,7 +155,7 @@ namespace VrcAvatarChecker
 
         private static void Capture(CheckContext ctx, List<Renderer> renderers, Dictionary<Material, FallbackPrediction> predictions)
         {
-            var bounds = CaptureRenderer.AvatarBounds(ctx.Copy);
+            var bounds = CaptureRenderer.PrepareCapture(ctx.Workspace);
             var hiddenMat = ctx.Workspace.Own(FallbackPredictor.CreateHiddenMaterial());
             var replacements = new Dictionary<Material, Material>();
             foreach (var kv in predictions)
@@ -210,6 +210,7 @@ namespace VrcAvatarChecker
             var cleanName = m.name.Replace("(Clone)", "").Trim();
             foreach (var r in ctx.Original.GetComponentsInChildren<Renderer>(true))
             {
+                if (AvatarPaths.EditorOnly(r.transform)) continue;
                 foreach (var om in r.sharedMaterials)
                 {
                     if (om != null && om.name == cleanName) return om;

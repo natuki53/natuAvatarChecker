@@ -4,7 +4,7 @@
 
 ### 改変時の検査
 
-- メニューの未定義パラメーター（コントロールの種類で使用する軸のみ）、Puppet の軸への Bool 指定、テクスチャの Streaming Mip Maps の設定漏れを検出します。
+- メニューの未定義パラメーター、Puppet の使用中の軸への Bool 指定、テクスチャの Streaming Mip Maps の設定漏れを検出します。コントロールの種類を変更した後に非表示の軸に残った未定義の参照も検出します。
 - MA Blendshape Sync の参照、MA Merge Armature の統合先、初期姿勢で衣装の頂点が Bounds からはみ出す箇所を確認します。
 - PhysBone の末端や分岐、アニメーションと併用するボーンの Is Animated、Contact Receiver の受信許可・タグ・Proximity の出力先を確認します。
 - アニメーションの参照切れ、Tracking Control の戻し忘れ、Direct Blend Tree の Write Defaults、Gesture と FX のマスク、Parameter Driver の同期、Constraint の参照先の変更を確認できます。
@@ -13,6 +13,9 @@
 
 ### 誤検出の修正
 
+- 衣装の Bounds の許容幅を、Root Bone のスケールにかかわらず片側 5 mm に統一しました。
+- EditorOnly のオブジェクトとその子のレンダラーを、セーフティの判定とライティング・セーフティの撮影から除外しました。
+- PhysBone の Is Animated の確認では、FX の先頭レイヤーまたは各レイヤーのマスクで除外されたボーンを、そのレイヤーのアニメーション対象から外します。
 - アニメーションの参照切れから、VRChat SDK と Modular Avatar の処理用の参照、および名前が `dummy` のパス（大文字・小文字を区別しません）を除外しました。Animator Override Controller で差し替えたクリップも考慮します。
 - PhysBone の重複は、有効なコンポーネントが同じボーンを動かす場合に限って警告します。動かさない末端や無視した分岐を除外しました。
 - NDMF を使用する場合は処理後の PhysBone と Anchor Override を検査します。Light Probes がオフのメッシュは Anchor Override の比較から外し、別に報告します。

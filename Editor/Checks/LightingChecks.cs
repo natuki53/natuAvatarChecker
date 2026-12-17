@@ -81,7 +81,7 @@ namespace VrcAvatarChecker
 
         private static void CaptureAll(CheckContext ctx)
         {
-            var bounds = CaptureRenderer.AvatarBounds(ctx.Copy);
+            var bounds = CaptureRenderer.PrepareCapture(ctx.Workspace);
             var results = new Dictionary<string, CaptureResult>();
             int w = ctx.Options.CaptureWidth, h = ctx.Options.CaptureHeight;
 

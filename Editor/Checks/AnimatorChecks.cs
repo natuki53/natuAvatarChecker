@@ -105,8 +105,12 @@ namespace VrcAvatarChecker
 
             var controllerLayers = controller.layers;
             // VRChat applies layer 0's AvatarMask to the entire FX playable layer mixer.
+            AvatarMask fxMask = null;
             if (layer.Type == VRCAvatarDescriptor.AnimLayerType.FX && controllerLayers.Length > 0)
-                ctx.Animations.AddFxMask(controllerLayers[0].avatarMask);
+            {
+                fxMask = controllerLayers[0].avatarMask;
+                ctx.Animations.AddFxMask(fxMask);
+            }
             foreach (var animLayer in controllerLayers)
             {
                 if (animLayer.stateMachine == null) continue;
@@ -114,7 +118,7 @@ namespace VrcAvatarChecker
                 foreach (var (state, smPath) in states)
                 {
                     var location = $"{label} / {smPath}/{state.name}";
-                    ctx.Animations.Motion(ctx, layer.Type, animLayer.avatarMask, location, state.motion, layer.Overrides);
+                    ctx.Animations.Motion(ctx, layer.Type, animLayer.avatarMask, location, state.motion, layer.Overrides, fxMask);
                     foreach (var b in state.behaviours) ctx.Animations.Behaviour(ctx, b, location);
                     bool isDirectBlend = state.motion is BlendTree bt && bt.blendType == BlendTreeType.Direct;
                     if (state.writeDefaultValues) totalOn++; else totalOff++;

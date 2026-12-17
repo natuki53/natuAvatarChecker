@@ -56,6 +56,38 @@ namespace VrcAvatarChecker.Tests
             return material;
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SafetyExcludesEditorOnlyRendererOrAncestor(bool tagParent)
+        {
+            var material = LilToon();
+            var root = new GameObject("Avatar");
+            try
+            {
+                material.SetVector("_MainTexHSVG", new Vector4(0.2f, 0.6f, 1, 1));
+                var holder = new GameObject("Preview");
+                holder.transform.SetParent(root.transform);
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.transform.SetParent(holder.transform);
+                cube.GetComponent<Renderer>().sharedMaterial = material;
+                (tagParent ? holder : cube).tag = "EditorOnly";
+                using var ws = AvatarWorkspace.Create(root, false);
+                var report = new AvatarCheckReport("Test", "Test");
+                FallbackChecks.Run(new CheckContext { Workspace = ws, Report = report,
+                    Options = new CheckOptions { CaptureFallback = false } });
+                Assert.AreEqual(0, report.WarnCount);
+                Assert.IsEmpty(report.Fallback);
+                CaptureRenderer.PrepareCapture(ws);
+                Assert.IsFalse(ws.Copy.GetComponentInChildren<Renderer>(true).enabled);
+                Assert.IsTrue(cube.GetComponent<Renderer>().enabled);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(material);
+            }
+        }
+
         [Test]
         public void OnlyActiveCorrectionsWarnAndResetAfterBaking()
         {

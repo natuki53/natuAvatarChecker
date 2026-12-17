@@ -106,14 +106,14 @@ namespace VrcAvatarChecker
                 {
                     if (c == null) continue;
                     var label = path + " / " + c.name;
-                    CheckReference(ctx, asset, label, c.parameter?.name, false);
+                    CheckReference(ctx, asset, label, c.parameter?.name, ParameterUse.Main);
                     int axes = c.type == Control.ControlType.RadialPuppet ? 1 :
                         c.type == Control.ControlType.TwoAxisPuppet ? 2 : c.type == Control.ControlType.FourAxisPuppet ? 4 : 0;
-                    // Entries beyond the control type's axes stay serialized after a type change,
-                    // but the inspector hides them and VRChat ignores them.
+                    // The SDK checks every serialized name, but only active axes reject Bool.
                     if (c.subParameters != null)
-                        for (int i = 0; i < System.Math.Min(axes, c.subParameters.Length); i++)
-                            CheckReference(ctx, asset, label + $" [{i + 1}]", c.subParameters[i]?.name, true);
+                        for (int i = 0; i < c.subParameters.Length; i++)
+                            CheckReference(ctx, asset, label + $" [{i + 1}]", c.subParameters[i]?.name,
+                                i < axes ? ParameterUse.Axis : ParameterUse.Hidden);
                     if (c.type != Control.ControlType.SubMenu) continue;
                     if (!c.subMenu)
                         ctx.AddAsset(CheckSeverity.Warn, Cat, Tr($"サブメニューが未設定です: {label}", $"Missing submenu for {label}."),
@@ -127,7 +127,9 @@ namespace VrcAvatarChecker
             ctx.Report.AddMetric(Tr("メニュー数", "Menu count"), visited.Count.ToString());
         }
 
-        private static void CheckReference(CheckContext ctx, VRCExpressionsMenu asset, string label, string name, bool axis)
+        private enum ParameterUse { Main, Axis, Hidden }
+
+        private static void CheckReference(CheckContext ctx, VRCExpressionsMenu asset, string label, string name, ParameterUse use)
         {
             var parameters = ctx.CopyDescriptor.expressionParameters;
             if (!parameters || string.IsNullOrEmpty(name)) return;
@@ -135,10 +137,13 @@ namespace VrcAvatarChecker
             if (p == null)
                 ctx.AddAsset(CheckSeverity.Error, Cat,
                     Tr($"「{label}」の「{name}」が Expression Parameters にありません。", $"{label} references undefined parameter {name}."),
-                    Tr("メニューに旧名が残っていないか、MA Parameters のリネームも含めて確認してください。", "Check the control and MA parameter remapping for stale names."), asset);
-            else
+                    use == ParameterUse.Hidden
+                        ? Tr("種類の変更前に使っていた軸の参照が残っています。SDK は非表示の軸も検査します。元の種類に戻して不要な参照を消し、再度種類を変更してください。",
+                            "The SDK also checks hidden axes. Switch back to the previous control type, clear the stale reference, then switch again.")
+                        : Tr("メニューに旧名が残っていないか、MA Parameters のリネームも含めて確認してください。", "Check the control and MA parameter remapping for stale names."), asset);
+            else if (use != ParameterUse.Hidden)
             {
-                if (axis && p.valueType == VRCExpressionParameters.ValueType.Bool)
+                if (use == ParameterUse.Axis && p.valueType == VRCExpressionParameters.ValueType.Bool)
                     ctx.AddAsset(CheckSeverity.Error, Cat,
                         Tr($"「{label}」の軸「{name}」に Bool は使えません。", $"{label} uses Bool for puppet axis {name}."),
                         Tr("軸には連続値を扱う Float を指定してください。", "Use a Float for continuous input."), asset);

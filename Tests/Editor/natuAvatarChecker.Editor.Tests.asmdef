@@ -3,7 +3,10 @@
   "references": ["natuAvatarChecker.Editor", "VRC.SDK3A", "VRC.SDKBase"],
   "includePlatforms": ["Editor"],
   "overrideReferences": true,
-  "precompiledReferences": ["VRCSDK3A.dll", "VRCSDKBase.dll"],
+  "precompiledReferences": [
+    "VRCSDK3A.dll", "VRCSDKBase.dll", "VRC.Dynamics.dll",
+    "VRC.SDK3.Dynamics.Contact.dll", "VRC.SDK3.Dynamics.PhysBone.dll"
+  ],
   "optionalUnityReferences": ["TestAssemblies"],
   "autoReferenced": false
 }

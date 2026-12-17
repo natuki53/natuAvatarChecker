@@ -16,6 +16,7 @@ namespace VrcAvatarChecker
         public int standardWhite = 10;
         public int standardBlack = 20;
         public int brightWhite = 25;
+        public int darkBlack = 25;
         public int darkRatio = 55;
         // Follow SDK limit changes until the user chooses a value. Zero disables the warning.
         private const float Automatic = -1f;
@@ -86,9 +87,11 @@ namespace VrcAvatarChecker
             }
             EditorGUILayout.Space(8);
             EditorGUILayout.LabelField(Tr("照明の警告しきい値（%）", "Lighting thresholds (%)"), EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(Tr("光量を変えると模様や陰影が戻る部分の面積で判定します。", "Measured area where changing light intensity restores detail."), EditorStyles.wordWrappedMiniLabel);
             warnings.standardWhite = EditorGUILayout.IntSlider(Tr("標準の白飛び", "Standard highlights"), warnings.standardWhite, 0, 100);
             warnings.standardBlack = EditorGUILayout.IntSlider(Tr("標準の黒つぶれ", "Standard shadows"), warnings.standardBlack, 0, 100);
             warnings.brightWhite = EditorGUILayout.IntSlider(Tr("明るすぎの白飛び", "Bright highlights"), warnings.brightWhite, 0, 100);
+            warnings.darkBlack = EditorGUILayout.IntSlider(Tr("暗い場所の黒つぶれ", "Dark shadows"), warnings.darkBlack, 0, 100);
             warnings.darkRatio = EditorGUILayout.IntSlider(Tr("暗所の明るさ（標準比）", "Dark vs. standard"), warnings.darkRatio, 0, 100);
             EditorGUILayout.Space(8);
             EditorGUILayout.LabelField(Tr("容量の警告値（MB、0 でオフ）", "Size warnings (MB, 0 disables)"), EditorStyles.boldLabel);

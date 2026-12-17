@@ -111,6 +111,8 @@ namespace VrcAvatarChecker
             AvatarPerformanceStats stats;
             try
             {
+                // The command-line entry point can run before the SDK's first editor update.
+                if (Application.isBatchMode) AvatarPerformanceStats.Initialize();
                 stats = new AvatarPerformanceStats(mobile);
                 AvatarPerformance.CalculatePerformanceStats(avatarName, ctx.Copy, stats, mobile);
             }

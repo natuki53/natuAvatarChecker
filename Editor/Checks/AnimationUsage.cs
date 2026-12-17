@@ -70,6 +70,9 @@ namespace VrcAvatarChecker
             {
                 if (b.type == null || b.type == typeof(Animator)) continue;
                 var path = b.path;
+                // These bindings are markers, intentionally pointing at no scene object.
+                if (path == "__vrc_internal_empty" || path == "__MA/ShapeChanger/PrepassPlaceholder" ||
+                    string.Equals(path, "dummy", System.StringComparison.OrdinalIgnoreCase)) continue;
                 var target = string.IsNullOrEmpty(path) ? ctx.Copy.transform : ctx.Copy.transform.Find(path);
                 if (target && AvatarPaths.EditorOnly(target)) continue;
                 var key = $"{state} / {clip.name} → {path}";

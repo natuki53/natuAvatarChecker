@@ -8,7 +8,7 @@ namespace VrcAvatarChecker
 {
     /// <summary>
     /// ライティングまわりを確認する。
-    /// ・Anchor Override がメッシュごとにばらばらでないか（元のアバターを見る）
+    /// ・MA Mesh Settings などの処理後に Anchor Override を確認する
     /// ・複数のライト条件で撮影し、白飛び・黒つぶれ・暗所での光りすぎを判定する（NDMF 適用後のコピーを撮る）
     /// </summary>
     public static class LightingChecks
@@ -30,36 +30,49 @@ namespace VrcAvatarChecker
 
         private static void CheckAnchorOverride(CheckContext ctx)
         {
-            var renderers = ctx.Original.GetComponentsInChildren<Renderer>(true)
+            var renderers = ctx.Copy.GetComponentsInChildren<Renderer>(true)
                 .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
-                .Where(r => !r.CompareTag("EditorOnly"))
+                .Where(r => !AvatarPaths.EditorOnly(r.transform))
                 .ToList();
-            if (renderers.Count <= 1) return;
 
-            var groups = renderers.GroupBy(r => r.probeAnchor).ToList();
-            string Name(Transform t) => t == null ? Tr("未設定", "None") : t.name;
+            // Different materials may deliberately use different lighting. List settings only.
+            var materials = renderers.SelectMany(r => r.sharedMaterials).Where(m => m && m.shader &&
+                m.shader.name.Contains("lilToon") && m.HasProperty("_LightMinLimit") && m.HasProperty("_LightMaxLimit")).Distinct();
+            foreach (var m in materials.OrderBy(m => m.name))
+            {
+                string Value(string key) => m.HasProperty(key) ? m.GetFloat(key).ToString("0.###") : "—";
+                ctx.Report.AddMetric("lilToon / " + m.name,
+                    $"Min {Value("_LightMinLimit")}   Max {Value("_LightMaxLimit")}   As Unlit {Value("_AsUnlit")}   Shadow {Value("_UseShadow")}");
+            }
+            if (renderers.Count <= 1) return;
+            var groups = renderers.Where(r => r.lightProbeUsage != LightProbeUsage.Off).GroupBy(r => r.probeAnchor).ToList();
+            string Name(Transform t) => t == null ? Tr("未設定", "None") :
+                t == ctx.Copy.transform ? ctx.Copy.name : ctx.Display(t);
             ctx.Report.AddMetric("Anchor Override", string.Join(" / ", groups.Select(g => $"{Name(g.Key)} ×{g.Count()}")));
 
             if (groups.Count > 1)
             {
                 var majority = groups.OrderByDescending(g => g.Count()).First();
                 var odd = groups.Where(g => g != majority).SelectMany(g => g).ToList();
-                ctx.AddOnOriginal(CheckSeverity.Warn, Cat,
+                foreach (var group in groups.Where(g => g != majority))
+                    ctx.Report.AddMetric("Anchor Override / " + Name(group.Key),
+                        string.Join(", ", group.Select(r => ctx.Display(r.transform))));
+                ctx.AddOnCopy(CheckSeverity.Warn, Cat,
                     Tr($"Anchor Override がメッシュによって違います（多いのは「{Name(majority.Key)}」、違うものが {odd.Count} 個: {AvatarPaths.Summarize(odd.Select(r => r.name), 4)}）。", $"Anchor Override differs from {Name(majority.Key)} on {odd.Count} meshes including {AvatarPaths.Summarize(odd.Select(r => r.name), 4)}."),
-                    Tr("体と衣装・髪で明るさがずれて、継ぎ目が目立ちます。すべてのメッシュの Anchor Override を同じボーン（Chest や Hips など）にそろえてください。", "Use the same anchor bone on body, clothing and hair to avoid visible lighting seams."),
+                    Tr("意図しない明るさの差がある場合は、MA Mesh Settings や Renderer の Anchor Override を確認してください。", "For unintended lighting seams, check MA Mesh Settings and the renderer probe anchors."),
                     odd[0].transform);
             }
-            else if (groups[0].Key == null)
+            else if (groups.Count == 1 && groups[0].Count() > 1 && groups[0].Key == null)
             {
-                ctx.AddOnOriginal(CheckSeverity.Info, Cat, Tr("どのメッシュにも Anchor Override が設定されていません。", "No meshes have an Anchor Override."),
+                ctx.AddOnCopy(CheckSeverity.Info, Cat, Tr("どのメッシュにも Anchor Override が設定されていません。", "No meshes have an Anchor Override."),
                     Tr("ワールドのライトプローブによっては、メッシュごとに明るさがずれます。全メッシュに同じボーン（Chest や Hips など）を指定すると安定します。", "Set the same anchor on all meshes to sample light probes consistently."),
-                    renderers[0].transform);
+                    groups[0].First().transform);
             }
 
             var probesOff = renderers.Where(r => r.lightProbeUsage == LightProbeUsage.Off).ToList();
             if (probesOff.Count > 0)
             {
-                ctx.AddOnOriginal(CheckSeverity.Warn, Cat,
+                ctx.AddOnCopy(CheckSeverity.Warn, Cat,
                     Tr($"Light Probes がオフのメッシュがあります: {AvatarPaths.Summarize(probesOff.Select(r => r.name), 4)}", $"Light probes are off on {AvatarPaths.Summarize(probesOff.Select(r => r.name), 4)}."),
                     Tr("ワールドの明るさを受け取れず、そのメッシュだけ明るさが浮きます。Light Probes を Blend Probes にしてください。", "Choose Blend Probes to match the lighting of nearby meshes."),
                     probesOff[0].transform);

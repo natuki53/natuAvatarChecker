@@ -96,6 +96,22 @@ namespace VrcAvatarChecker.Tests
             Assert.IsTrue(report.Metrics.Any(m => m.value.Contains("Synced ON")));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AnchorOverrideUsesProcessedValues(bool unified)
+        {
+            Child("A").AddComponent<MeshRenderer>().probeAnchor = root.transform;
+            var b = Child("B").AddComponent<MeshRenderer>();
+            b.probeAnchor = unified ? b.transform : root.transform;
+            var report = Run(ctx =>
+            {
+                var copy = ctx.Copy.transform.Find("B");
+                copy.GetComponent<MeshRenderer>().probeAnchor = unified ? ctx.Copy.transform : copy;
+                LightingChecks.Run(ctx);
+            });
+            Assert.AreEqual(unified ? 0 : 1, report.WarnCount);
+        }
+
         [Test]
         public void ContactAllowsExternalSenderAndReportsInvalidConfiguration()
         {
@@ -107,6 +123,54 @@ namespace VrcAvatarChecker.Tests
             r.collisionTags.Clear();
             r.allowOthers = false;
             Assert.AreEqual(2, Run(ComponentChecks.Run).WarnCount);
+        }
+
+        [Test]
+        public void PhysBoneLeafBranchesNeedEndpointsButIgnoredBranchesDoNotCount()
+        {
+            var pb = Child("Hair").AddComponent<VRCPhysBone>();
+            Child("A", pb.gameObject);
+            var b = Child("B", pb.gameObject);
+            pb.endpointPosition = Vector3.zero;
+            Assert.AreEqual(1, Run(PhysBoneChecks.Run).WarnCount);
+            pb.endpointPosition = Vector3.up;
+            Assert.IsEmpty(Run(PhysBoneChecks.Run).Items);
+            pb.endpointPosition = Vector3.zero;
+            pb.ignoreTransforms = new List<Transform> { b.transform };
+            Assert.IsEmpty(Run(PhysBoneChecks.Run).Items);
+            pb.ignoreTransforms.Clear();
+            Child("End", b);
+            Assert.IsEmpty(Run(PhysBoneChecks.Run).Items);
+        }
+
+        [Test]
+        public void OverlapExcludesTerminalBonesAndDisabledComponents()
+        {
+            var hair = Child("Hair");
+            var end = Child("End", hair);
+            Child("A").AddComponent<VRCPhysBone>().rootTransform = hair.transform;
+            var second = Child("B").AddComponent<VRCPhysBone>();
+            second.rootTransform = end.transform;
+            second.endpointPosition = Vector3.up;
+            Assert.IsEmpty(Run(PhysBoneChecks.Run).Items);
+            second.rootTransform = hair.transform;
+            Assert.AreEqual(1, Run(PhysBoneChecks.Run).WarnCount);
+            second.enabled = false;
+            Assert.IsEmpty(Run(PhysBoneChecks.Run).Items);
+        }
+
+        [Test]
+        public void ExcludeSdkMaAndDummyMarkersButKeepRealMissingPaths()
+        {
+            var clip = Own(new AnimationClip());
+            foreach (var path in new[] { "__vrc_internal_empty", "__MA/ShapeChanger/PrepassPlaceholder", "dummy", "Dummy", "__MyHat" })
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0, 1, 1));
+            var report = Run(ctx =>
+            {
+                ctx.Animations.Motion(ctx, VRCAvatarDescriptor.AnimLayerType.FX, null, "Show", clip, new());
+                ctx.Animations.Report(ctx);
+            });
+            StringAssert.Contains("__MyHat", report.Metrics.Single().value);
         }
 
         [Test]
@@ -161,6 +225,29 @@ namespace VrcAvatarChecker.Tests
                 ctx.Animations.Report(ctx);
             });
             Assert.AreEqual(local ? 0 : 1, report.InfoCount);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void GestureTransformAndAnimatedPhysBone(bool blocked)
+        {
+            var hair = Child("Hair");
+            Child("End", hair);
+            var pb = hair.AddComponent<VRCPhysBone>();
+            pb.isAnimated = !blocked;
+            var mask = Own(new AvatarMask { transformCount = 1 });
+            mask.SetTransformPath(0, "Hair");
+            mask.SetTransformActive(0, blocked);
+            var clip = Own(new AnimationClip());
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Hair", typeof(Transform), "m_LocalPosition.x"), AnimationCurve.Linear(0, 0, 1, 1));
+            var report = Run(ctx =>
+            {
+                ctx.Animations.AddFxMask(mask);
+                ctx.Animations.Motion(ctx, VRCAvatarDescriptor.AnimLayerType.Gesture, null, "Move", clip, new());
+                ctx.Animations.Report(ctx);
+                PhysBoneChecks.Run(ctx);
+            });
+            Assert.AreEqual(blocked ? 2 : 0, report.InfoCount);
         }
 
         [Test]

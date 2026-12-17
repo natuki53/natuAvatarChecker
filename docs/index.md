@@ -1,8 +1,10 @@
-# natuAvatarChecker の使い方
+# natuAvatarChecker
 
 VRChat アバターをアップロードする前に、Unity 上で設定ミスや負荷、照明による見え方、衣装やギミックの動きを確認できます。
 
 [VCC / ALCOM に追加](https://natuki53.github.io/vpm/) · [GitHub](https://github.com/natuki53/natuAvatarChecker) · [ダウンロード](https://github.com/natuki53/natuAvatarChecker/releases/latest)
+
+**使い方**　[検査](#検査する) · [PC / Quest](#pc-と-quest-の選び方) · [結果](#結果を読む) · [設定](#言語と警告の設定) · [撮影ステージ](#撮影ステージ) · [Build & Test](#vrchat-本体で確認する) · [一括検査](#コマンドラインで検査する)
 
 ## インストール
 

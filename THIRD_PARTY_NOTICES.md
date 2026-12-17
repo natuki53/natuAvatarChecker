@@ -1,3 +1,7 @@
+# 操作ガイドのスクリーンショット
+
+操作画面の撮影には、ぷらすわんの[ミルフィ Milfy](https://booth.pm/ja/items/6571299)の標準プレハブを使用しました。回転の修正例ではシーン上のコピーを一時的に回転させています。アバターのモデル、テクスチャ、その他のアセットは配布物に含みません。円形メニューの画像は [Gesture Manager 3.9.9（BlackStartx）](https://github.com/BlackStartx/VRC-Gesture-Manager) を接続して撮影しています。
+
 # プレビュー用モーションの出典
 
 `Editor/Lab/Motions/` のうち、以下のクリップには [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) の素材を使用しました。ツール本体と通常ジャンプ用の `Studio_fall_short.anim` は本プロジェクトの MIT ライセンスに従います。

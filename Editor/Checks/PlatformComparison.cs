@@ -10,7 +10,7 @@ namespace VrcAvatarChecker
     // Keep only values so that two NDMF workspaces never share temporary assets.
     internal sealed class PlatformComparison
     {
-        private readonly (string name, string type, bool synced)[] parameters;
+        private readonly (string name, string type)[] parameters;
         private readonly Dictionary<HumanBodyBones, string> paths = new Dictionary<HumanBodyBones, string>();
         private readonly Quaternion rotation;
         private readonly Vector3 scale;
@@ -21,7 +21,7 @@ namespace VrcAvatarChecker
             // Sync slots are assigned in order among synced parameters only, so local-only
             // parameters must not shift the comparison.
             parameters = (list ?? new Param[0]).Where(p => p != null && p.networkSynced)
-                .Select(p => (p.name, p.valueType.ToString(), p.networkSynced)).ToArray();
+                .Select(p => (p.name, p.valueType.ToString())).ToArray();
             var a = d.GetComponent<Animator>();
             if (!a || !a.avatar || !a.avatar.isValid || !a.isHuman) return;
             foreach (var bone in new[] { HumanBodyBones.Head, HumanBodyBones.LeftHand, HumanBodyBones.RightHand,
@@ -54,13 +54,15 @@ namespace VrcAvatarChecker
             report.AddMetric(Tr("PC / Quest 比較先", "PC / Quest comparison"), other.name + " / " + ws.NdmfStatus);
             var mismatches = new List<string>();
             var names = new List<string>();
+            string Slot((string name, string type) p) =>
+                string.IsNullOrEmpty(p.type) ? Tr("(なし)", "(none)") : $"{p.name} ({p.type})";
             for (int i = 0; i < Mathf.Max(parameters.Length, next.parameters.Length); i++)
             {
                 var a = i < parameters.Length ? parameters[i] : default;
                 var b = i < next.parameters.Length ? next.parameters[i] : default;
-                if (a.type != b.type || a.synced != b.synced)
-                    mismatches.Add($"#{i+1} {a.name} {a.type} ({(a.synced ? "Synced" : "—")}) / {b.name} {b.type} ({(b.synced ? "Synced" : "—")})");
-                else if (a.name != b.name) names.Add($"#{i+1} {a.name} / {b.name}");
+                if (a.type != b.type)
+                    mismatches.Add($"#{i + 1} {Slot(a)} / {Slot(b)}");
+                else if (a.name != b.name) names.Add($"#{i + 1} {a.name} / {b.name}");
             }
             if (mismatches.Count > 0)
                 report.Add(CheckSeverity.Warn, CheckCategory.Expression,

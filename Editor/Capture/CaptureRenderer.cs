@@ -197,7 +197,7 @@ namespace VrcAvatarChecker
         internal static CaptureResult Analyze(Color32[] current, Color32[] dimmer, Color32[] brighter, int width, int height, Color background)
         {
             var output = new Color32[current.Length];
-            var marks = new List<int>();
+            var marks = new List<(int index, Color32 color)>();
             int covered = 0, white = 0, black = 0;
             double lumSum = 0;
             var bg = new Color(background.r * 0.6f + 0.1f, background.g * 0.6f + 0.1f, background.b * 0.6f + 0.1f, 1f);
@@ -211,8 +211,16 @@ namespace VrcAvatarChecker
                 covered++;
                 float lum = 0.2126f * b.r + 0.7152f * b.g + 0.0722f * b.b;
                 lumSum += lum;
-                if (dimmer != null && LightingDetail.Lost(current, dimmer, width, i, true)) { white++; marks.Add(i); }
-                if (brighter != null && LightingDetail.Lost(current, brighter, width, i, false)) { black++; marks.Add(i); }
+                if (dimmer != null && LightingDetail.Lost(current, dimmer, width, i, true))
+                {
+                    white++;
+                    marks.Add((i, LightingDetail.HighlightMark));
+                }
+                if (brighter != null && LightingDetail.Lost(current, brighter, width, i, false))
+                {
+                    black++;
+                    marks.Add((i, LightingDetail.ShadowMark));
+                }
             }
 
             Texture2D MakeImage()
@@ -226,8 +234,8 @@ namespace VrcAvatarChecker
                 return texture;
             }
             var image = MakeImage();
-            foreach (int i in marks)
-                output[i] = LightingDetail.Highlight(current[i]) ? LightingDetail.HighlightMark : LightingDetail.ShadowMark;
+            foreach (var (index, color) in marks)
+                output[index] = color;
 
             return new CaptureResult
             {

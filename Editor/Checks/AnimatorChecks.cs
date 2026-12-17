@@ -104,6 +104,7 @@ namespace VrcAvatarChecker
             var missing = new Dictionary<string, string>(); // パラメーター名 -> 使っている場所
 
             var controllerLayers = controller.layers;
+            // VRChat applies layer 0's AvatarMask to the entire FX playable layer mixer.
             if (layer.Type == VRCAvatarDescriptor.AnimLayerType.FX && controllerLayers.Length > 0)
                 ctx.Animations.AddFxMask(controllerLayers[0].avatarMask);
             foreach (var animLayer in controllerLayers)

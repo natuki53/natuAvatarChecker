@@ -104,12 +104,17 @@ namespace VrcAvatarChecker
             uses.Add($"{state} / {clip.name}");
         }
 
-        private static bool Allows(AvatarMask mask, string path)
+        internal static bool Allows(AvatarMask mask, string path)
         {
             if (!mask || mask.transformCount == 0) return true;
-            for (int i = 0; i < mask.transformCount; i++)
-                if (mask.GetTransformPath(i) == path) return mask.GetTransformActive(i);
-            return false;
+            for (string candidate = path; ; )
+            {
+                for (int i = 0; i < mask.transformCount; i++)
+                    if (mask.GetTransformPath(i) == candidate) return mask.GetTransformActive(i);
+                if (string.IsNullOrEmpty(candidate)) return false;
+                int slash = candidate.LastIndexOf('/');
+                candidate = slash >= 0 ? candidate.Substring(0, slash) : "";
+            }
         }
 
         internal void Report(CheckContext ctx)

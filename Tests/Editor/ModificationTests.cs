@@ -266,6 +266,19 @@ namespace VrcAvatarChecker.Tests
         }
 
         [Test]
+        public void AvatarMaskInheritsNearestAncestorForAddedChildBones()
+        {
+            var mask = Own(new AvatarMask { transformCount = 2 });
+            mask.SetTransformPath(0, "Armature");
+            mask.SetTransformActive(0, false);
+            mask.SetTransformPath(1, "Armature/LeftHand");
+            mask.SetTransformActive(1, true);
+            Assert.IsTrue(AnimationUsage.Allows(mask, "Armature/LeftHand/AddedRing"));
+            Assert.IsFalse(AnimationUsage.Allows(mask, "Armature/AddedSkirt"));
+            Assert.IsFalse(AnimationUsage.Allows(mask, "UnlistedProp"));
+        }
+
+        [Test]
         public void ContactTagCaseIsOnlyAdvice()
         {
             var receiver = Child("Touch").AddComponent<VRCContactReceiver>();
@@ -460,6 +473,13 @@ namespace VrcAvatarChecker.Tests
             report = new AvatarCheckReport("Test", "Test");
             new PlatformComparison(avatar).Compare(root, options, report);
             Assert.AreEqual(1, report.WarnCount);
+
+            // Missing trailing slots format cleanly without blank placeholders.
+            p.parameters = new[] { p.parameters[1] };
+            report = new AvatarCheckReport("Test", "Test");
+            new PlatformComparison(avatar).Compare(root, options, report);
+            Assert.AreEqual(1, report.WarnCount);
+            StringAssert.Contains("#2 Size (Float) /", report.Items.Single().message);
         }
     }
 }

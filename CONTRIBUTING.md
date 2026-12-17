@@ -12,7 +12,7 @@ GitHub Issues で同じ症状の報告があるか確認してください。新
 
 ## 開発環境を用意する
 
-このリポジトリは Unity のローカルパッケージです。動作確認用の Unity プロジェクトは別に用意します。検証したバージョンは [README](README.md#動作環境) に記載しています。
+このリポジトリは Unity のローカルパッケージです。動作確認用の Unity プロジェクトは別に用意します。検証したバージョンは [操作ガイド](docs/index.md#動作環境) に記載しています。
 
 1. VRChat SDK - Avatars を導入したプロジェクトを用意します。
 2. このリポジトリを Unity プロジェクトの外にクローンします。
@@ -77,4 +77,4 @@ pwsh -NoProfile -File .github/package.ps1
 1. `package.json` のバージョンと `CHANGELOG.md` の見出しをそろえます。例としてバージョン `0.1.0` の見出しは `## 0.1.0` です。
 2. 配布予定のコミットから ZIP を生成し、動作確認用のプロジェクトで導入とテストを行います。
 3. リリースを公開するときは、公開リポジトリ `natuki53/natuAvatarChecker` の Actions 変数 `VPM_RELEASE_ENABLED` を `true` に設定し、検証したコミットに対応する正式版タグ（例 `v0.1.0`）をプッシュします。
-4. GitHub Releases に添付された ZIP の SHA-256 と手元の検証結果を照合します。VCC / ALCOM 用の一覧は別リポジトリで管理します。
+4. GitHub Releases の ZIP をダウンロードし、内容を検証します。Windows と Linux では改行コードにより ZIP のハッシュが異なる場合があります。[配布一覧](https://natuki53.github.io/vpm/index.json) の `zipSHA256` と照合する対象は公開された ZIP です。一覧の更新は [natuki53/vpm](https://github.com/natuki53/vpm) で管理します。

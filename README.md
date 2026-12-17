@@ -1,59 +1,6 @@
 # natuAvatarChecker
 
-VRChat アバターをアップロードする前に、Unity 上で設定、見た目、動きを確認できるエディター拡張です。PC と Quest のどちらを検査しているかを表示し、指摘から対象のオブジェクトに移動できます。
+VRChat アバターの設定・見た目・動きを Unity で確認するツールです。<br>
+Check your VRChat avatar’s settings, appearance and movement in Unity.
 
-[操作ガイド](docs/index.md) · [変更履歴](CHANGELOG.md) · [開発・コントリビューション](CONTRIBUTING.md) · [ライセンス](LICENSE.md)
-
-## できること
-
-| 確認したいこと | 操作 |
-| --- | --- |
-| 設定ミスがないか | **概要** から分類を選び、**指摘一覧** で対象と確認方法を見る |
-| PC / Quest での負荷 | **負荷** で SDK のパフォーマンスランクを確認し、ローカルビルドでダウンロード容量と展開後の容量を測る |
-| 暗い場所や逆光での見え方 | **照明** で 8 種類の撮影結果を見比べる |
-| シェーダーがブロックされたときの見え方 | **セーフティ** で通常時と予測画像を同じ照明で見比べる |
-| 衣装の貫通やギミックの動作 | **Unity プレビュー** で歩行、ジャンプ、しゃがみ、伏せ、手のジェスチャーを試す |
-
-## 動作環境
-
-| 項目 | 動作確認済みの環境 |
-| --- | --- |
-| Unity | 2022.3.22f1、Windows 11 |
-| VRChat SDK | Base / Avatars 3.10.7 |
-| NDMF（任意） | 1.15.3。ビルド時の処理を適用したコピーを検査できます |
-| Gesture Manager（任意） | 3.9.9。撮影ステージで Expressions の円形メニューを操作できます |
-
-NDMF と Gesture Manager がなくても、基本の検査と撮影ステージを利用できます。Gesture Manager がない場合は、操作パネルで手のジェスチャーやパラメーターを変更できます。
-
-## インストール
-
-1. VRChat SDK - Avatars を導入した Unity プロジェクトを開きます。
-2. 配布 ZIP を Unity プロジェクトの外に展開します。Git で取得する場合は、このリポジトリをクローンします。
-3. Unity の **Window > Package Manager** で **+ > Add package from disk…** を選び、取得したフォルダー直下の `package.json` を指定します。
-4. コンパイル後、**Tools > natuAvatarChecker > 検査ウィンドウを開く** を選びます。
-
-Unity は指定したフォルダーを直接参照します。導入後もフォルダーを残してください。以前 `Assets/natuAvatarChecker` に直接配置した場合は、パッケージとの二重導入にご注意ください。
-
-## 最初の検査
-
-1. Hierarchy のアバター、または Project のプレハブを **アバター** 欄にドラッグします。
-2. **検査対象** が目的の PC / Quest と一致することを確認し、**検査する** を押します。自動判定が意図と異なる場合は手動で指定できます。
-3. **概要** でエラーと警告を確認します。動きを試す場合は元のシーンを保存して **Unity プレビュー** を押します。
-
-検査対象の変更は SDK のビルド先に影響しません。容量の計測には別途 **負荷 > ビルドして計測** を使います。言語と警告のしきい値は **Edit > Preferences > natuAvatarChecker** から変更できます。
-
-### 変更が加わる操作とプレビューの範囲
-
-- 通常の検査と撮影にはアバターのコピーを使います。修正支援で内容を確認して適用すると、シーン上の元のアバターを変更します。Unity の Undo で戻せます。
-- ローカルビルドや **Build & Test** では、SDK が Blueprint ID を設定する場合があります。これらの操作でアバターが公開されることはありません。
-- セーフティの表示は予測です。撮影ステージの代替モーションや IK は VRChat 内の動きと異なる場合があります。最終確認には [VRChat 本体でのテスト手順](docs/index.md#vrchat-本体で確認する) を参照してください。
-
-## レポートと不具合報告
-
-**レポートを保存** で Markdown、JSON、テキストと撮影画像を書き出せます。[コマンドラインでの検査](docs/index.md#コマンドラインで検査する) にも対応しています。
-
-不具合や誤検出は GitHub Issues に環境と再現手順を添えてお知らせください。レポートの共有前に、個人情報、ローカルパス、アバター名、画像をご確認ください。購入したアセットやプロジェクト一式の添付は不要です。
-
-## ライセンス
-
-[MIT License](LICENSE.md) © 2026 natuki53。プレビュー用モーションの一部には CC0 1.0 の素材を使用しています。[素材の出典と加工内容](THIRD_PARTY_NOTICES.md) をご覧ください。
+[Add to VCC / ALCOM](https://natuki53.github.io/vpm/) · [Documentation / 使い方](https://natuki53.github.io/natuAvatarChecker/) · [Download](https://github.com/natuki53/natuAvatarChecker/releases/latest)

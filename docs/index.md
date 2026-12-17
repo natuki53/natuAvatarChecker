@@ -1,6 +1,26 @@
 # natuAvatarChecker の使い方
 
-[導入方法](../README.md#インストール) · [PC と Quest](#pc-と-quest-の選び方) · [検査結果](#結果を読む) · [設定](#言語と警告の設定) · [撮影ステージ](#撮影ステージ) · [一括検査](#コマンドラインで検査する)
+VRChat アバターをアップロードする前に、Unity 上で設定ミスや負荷、照明による見え方、衣装やギミックの動きを確認できます。
+
+[VCC / ALCOM に追加](https://natuki53.github.io/vpm/) · [GitHub](https://github.com/natuki53/natuAvatarChecker) · [ダウンロード](https://github.com/natuki53/natuAvatarChecker/releases/latest)
+
+## インストール
+
+1. [natuki53 の配布ページ](https://natuki53.github.io/vpm/) で **VCC / ALCOM に追加** を押します。登録画面に表示される名前は **natuki53** です。
+2. VCC または ALCOM で、VRChat SDK - Avatars を導入したプロジェクトのパッケージ管理画面を開きます。
+3. **natuAvatarChecker** を検索して追加し、Unity を開きます。
+
+手動で登録する場合は、VCC の **Settings > Packages > Add Repository** または ALCOM の **パッケージ＆テンプレート > VPMリポジトリを追加** に以下の URL を貼り付けます。リポジトリは一度登録すれば、別のプロジェクトでも使えます。
+
+```text
+https://natuki53.github.io/vpm/index.json
+```
+
+ZIP から導入する場合は、[GitHub Releases](https://github.com/natuki53/natuAvatarChecker/releases/latest) の `com.natuki.natuavatarchecker-<version>.zip` をプロジェクトの外に展開します。Unity の **Window > Package Manager > + > Add package from disk…** から展開先の `package.json` を選び、展開したフォルダーは残してください。VPM と ZIP の両方から同じプロジェクトに導入すると重複するため、導入方法はどちらか一方を選びます。
+
+## 動作環境
+
+Windows 11、Unity 2022.3.22f1、VRChat SDK - Base / Avatars 3.10.7 で動作確認しています。NDMF 1.15.3 と Gesture Manager 3.9.9 を使った連携も確認しています。どちらも任意です。
 
 ## 検査する
 

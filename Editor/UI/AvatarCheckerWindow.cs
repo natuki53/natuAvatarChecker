@@ -10,18 +10,19 @@ namespace VrcAvatarChecker
 {
     /// <summary>
     /// 検査ウィンドウ。アバターをドラッグ＆ドロップして「検査する」を押すだけで使えるようにする。
-    /// 結果は 概要 / 指摘一覧 / 負荷 / 照明 / セーフティ のタブで表示する。
+    /// 結果は 概要 / 指摘一覧 / パフォーマンス / ライティング / セーフティ のタブで表示する。
     /// </summary>
     public partial class AvatarCheckerWindow : EditorWindow, IHasCustomMenu
     {
         public void AddItemsToMenu(GenericMenu menu) =>
             menu.AddItem(new GUIContent(CheckerPreferences.Tr("設定…", "Preferences…")), false, CheckerPreferences.Open);
 
-        private static readonly string[] TabNames = { "概要", "指摘一覧", "負荷", "照明", "セーフティ" };
+        private static readonly string[] TabNames = { "概要", "指摘一覧", "パフォーマンス", "ライティング", "セーフティ" };
         private static readonly string[] EnglishTabs = { "Overview", "Issues", "Performance", "Lighting", "Safety" };
         public const int TabOverview = 0, TabIssues = 1, TabPerformance = 2, TabLighting = 3, TabFallback = 4;
 
         [SerializeField] private GameObject target;
+        [SerializeField] private string previewTargetId;
         [SerializeField] private int tab;
         [SerializeField] private bool optNdmf = true;
         [SerializeField] private bool optLighting = true;
@@ -61,6 +62,7 @@ namespace VrcAvatarChecker
 
         public void SetTarget(GameObject go)
         {
+            previewTargetId = null;
             var root = AvatarChecker.FindAvatarRoot(go);
             var next = root != null ? root : go;
             if (next != target || next == null)
@@ -73,9 +75,28 @@ namespace VrcAvatarChecker
             Repaint();
         }
 
+        // The studio unloads the source scenes. Keep the saved object's identity across Play reloads.
+        internal void RememberPreviewTarget()
+        {
+            previewTargetId = target ? GlobalObjectId.GetGlobalObjectIdSlow(target).ToString() : null;
+        }
+
+        internal void RestorePreviewTarget()
+        {
+            var saved = previewTargetId;
+            previewTargetId = null;
+            if (target || string.IsNullOrEmpty(saved) || !GlobalObjectId.TryParse(saved, out var id)) return;
+            var restored = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as GameObject;
+            if (!restored) return;
+            target = restored;
+            detected = PlatformDetection.Resolve(target, AvatarPlatform.Auto, out detectionReason);
+            Repaint();
+        }
+
         public void SelectTab(int index)
         {
             tab = Mathf.Clamp(index, 0, TabNames.Length - 1);
+            if (tab == TabIssues) ResetIssueFilters();
             scroll = Vector2.zero;
             Repaint();
         }
@@ -110,6 +131,7 @@ namespace VrcAvatarChecker
                 ReleaseCaptures();
                 checkedRoot = root;
                 report = next;
+                ResetIssueFilters();
                 scroll = Vector2.zero;
                 zoomCapture = null;
                 if (tab != TabIssues) tab = TabOverview;
@@ -265,12 +287,7 @@ namespace VrcAvatarChecker
             GUI.Label(new Rect(r.x + 12, r.y + 32, verdict.width - 14, 22),
                 Tr($"エラー {report.ErrorCount}   警告 {report.WarnCount}", $"Errors {report.ErrorCount}   Warnings {report.WarnCount}"), EditorStyles.miniBoldLabel);
             if (UiStyles.Hit(verdict, Tr("指摘一覧を開く", "View issues")))
-            {
-                showError = showWarn = showInfo = true;
-                search = "";
-                categoryFilter = 0;
                 SelectTab(TabIssues);
-            }
             DrawPlatform(UiStyles.Cell(r, 1, 2), report.Platform.ToString(), report.Rating);
         }
 
@@ -282,7 +299,7 @@ namespace VrcAvatarChecker
             GUI.Label(new Rect(r.x + 10, r.y + 5, r.width - 28, 18), label, EditorStyles.miniBoldLabel);
             GUI.Label(new Rect(r.xMax - 21, r.y + 4, 18, 18), "›", EditorStyles.boldLabel);
             RankDisplay.Draw(new Rect(r.x + 6, r.y + 21, r.width - 9, 35), rating, 30);
-            if (UiStyles.Hit(r, label + Tr(" の負荷の内訳を確認", " performance details")))
+            if (UiStyles.Hit(r, label + Tr(" のパフォーマンスの内訳を確認", " performance details")))
             {
                 expandedStat = null;
                 SelectTab(TabPerformance);
@@ -345,10 +362,8 @@ namespace VrcAvatarChecker
                         else if (e + w + n == 0) ChipRight(ref x, row.y + 3, Tr("問題なし", "OK"), UiStyles.Ok);
                         if (hover && Event.current.type == EventType.MouseDown)
                         {
-                            categoryFilter = Array.IndexOf(CheckCategory.All, cat) + 1;
-                            search = "";
-                            showError = showWarn = showInfo = true;
                             SelectTab(TabIssues);
+                            categoryFilter = Array.IndexOf(CheckCategory.All, cat) + 1;
                             Event.current.Use();
                         }
                         EditorGUIUtility.AddCursorRect(row, MouseCursor.Link);
@@ -363,9 +378,11 @@ namespace VrcAvatarChecker
                 GUILayout.Space(10);
             }
 
+            GUILayout.Space(12);
             var top = report.ItemsSorted.Where(i => i.severity != "Info").Take(5).ToList();
             Pad(() =>
             {
+                DrawBundleSize();
                 GUILayout.Label(top.Count > 0 ? Tr("優先して確認する指摘", "Top issues") : Tr("検査結果", "Results"), UiStyles.H2);
                 if (top.Count == 0)
                 {
@@ -375,12 +392,7 @@ namespace VrcAvatarChecker
                 if (report.Items.Count(i => i.severity != "Info") > top.Count)
                 {
                     if (GUILayout.Button(Tr("すべての指摘を見る", "View all issues"), GUILayout.Height(22)))
-                    {
-                        categoryFilter = 0;
-                        search = "";
-                        showError = showWarn = showInfo = true;
                         SelectTab(TabIssues);
-                    }
                 }
 
                 GUILayout.Space(6);
@@ -417,6 +429,13 @@ namespace VrcAvatarChecker
         }
 
         // ---- 指摘一覧 ----
+
+        private void ResetIssueFilters()
+        {
+            categoryFilter = 0;
+            search = "";
+            showError = showWarn = showInfo = true;
+        }
 
         private void DrawIssues()
         {
@@ -600,12 +619,14 @@ namespace VrcAvatarChecker
                 var rows = report.Performance.Where(p => p.platform == platform)
                     .OrderByDescending(p => RatingOrder(p.rating)).ToList();
                 var heavy = rows.Count(p => RatingOrder(p.rating) >= RatingOrder("Poor"));
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    GUILayout.Label(Tr($"{platform} の負荷", $"{platform} performance"), UiStyles.H2);
-                    GUILayout.FlexibleSpace();
-                    onlyHeavy = GUILayout.Toggle(onlyHeavy, Tr($" Poor・Very Poor のみ（{heavy}）", $" Poor and Very Poor ({heavy})"), GUILayout.ExpandWidth(false));
-                }
+                var header = EditorGUILayout.GetControlRect(false, UiStyles.ButtonHeight);
+                var filter = new GUIContent(Tr($" Poor・Very Poor のみ（{heavy}）", $" Poor and Very Poor ({heavy})"));
+                var toggle = header;
+                toggle.xMin = header.xMax - Mathf.Ceil(GUI.skin.toggle.CalcSize(filter).x);
+                header.xMax = toggle.xMin - 4;
+                GUI.Label(header, Tr($"{platform} のパフォーマンス", $"{platform} performance"), UiStyles.H2);
+                onlyHeavy = GUI.Toggle(toggle, onlyHeavy, filter);
+                GUILayout.Space(4);
                 DrawBundleSize();
                 GUILayout.Space(6);
                 if (rows.Count == 0)
@@ -925,6 +946,14 @@ namespace VrcAvatarChecker
                     return;
                 }
 
+                var items = report.ItemsSorted.Where(i => i.category == CheckCategory.Fallback).ToList();
+                if (items.Count > 0)
+                {
+                    GUILayout.Label(Tr("セーフティの指摘", "Safety issues"), UiStyles.H2);
+                    foreach (var item in items) DrawItemCard(item);
+                    GUILayout.Space(10);
+                }
+
                 bool compact = position.width < 725;
                 var header = GUILayoutUtility.GetRect(10, 20, GUILayout.ExpandWidth(true));
                 EditorGUI.DrawRect(header, UiStyles.Panel);
@@ -964,13 +993,6 @@ namespace VrcAvatarChecker
                     }
                 }
 
-                var items = report.ItemsSorted.Where(i => i.category == CheckCategory.Fallback).ToList();
-                if (items.Count > 0)
-                {
-                    GUILayout.Space(10);
-                    GUILayout.Label(Tr("セーフティの指摘", "Safety issues"), UiStyles.H2);
-                    foreach (var item in items) DrawItemCard(item);
-                }
             });
         }
 

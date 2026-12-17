@@ -35,9 +35,7 @@ namespace VrcAvatarChecker
             zoomCapture = null;
             tab = TabOverview;
             scroll = Vector2.zero;
-            categoryFilter = 0;
-            search = "";
-            showError = showWarn = showInfo = true;
+            ResetIssueFilters();
         }
 
         private void DrawRepair(CheckItem item)

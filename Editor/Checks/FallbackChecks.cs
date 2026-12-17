@@ -180,7 +180,7 @@ namespace VrcAvatarChecker
                     var preset = LightingPresets.All[i];
                     ctx.Options.Progress?.Invoke(Tr($"セーフティを撮影しています（{preset.DisplayLabel}）", $"Capturing Safety ({preset.DisplayLabel})"), 0.82f + 0.17f * i / LightingPresets.All.Length);
                     var result = CaptureRenderer.Render(ctx.Workspace, preset, bounds,
-                        ctx.Options.CaptureWidth, ctx.Options.CaptureHeight);
+                        ctx.Options.CaptureWidth, ctx.Options.CaptureHeight, checkDetail: false);
                     ctx.Report.Captures.Add(new CaptureInfo
                     {
                         id = CaptureId(preset.Id),

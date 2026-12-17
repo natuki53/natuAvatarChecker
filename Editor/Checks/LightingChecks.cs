@@ -116,39 +116,61 @@ namespace VrcAvatarChecker
                     verdict = verdict,
                     severity = severity.ToString(),
                     texture = r.Image,
+                    detailChecked = preset.Id != "nolight" && r.Coverage >= 0.002f,
+                    detailTexture = r.DetailImage,
+                    detailFileName = r.DetailImage ? $"lighting_{preset.Id}_detail.png" : null,
                 });
             }
         }
 
-        private static string Pct(float v) => $"{v * 100f:0}%";
+        internal static string Pct(float v) => v > 0 && v < 0.001f ? "<0.1%" : $"{v * 100f:0.#}%";
 
         /// <summary>条件ごとの判定。暗所の光りすぎは標準との比で見る（シェーダーの明るさの差に強くするため）。</summary>
-        private static (string, CheckSeverity) Judge(CheckContext ctx, LightingPreset p, CaptureResult r, CaptureResult std)
+        internal static (string, CheckSeverity) Judge(CheckContext ctx, LightingPreset p, CaptureResult r, CaptureResult std)
         {
             if (r.Coverage < 0.002f) return (Tr("アバターが写っていません", "Avatar missing"), CheckSeverity.Info);
             float ratio = std.MeanLuminance > 0.001f ? r.MeanLuminance / std.MeanLuminance : 0f;
 
+            // Compare percentages without treating rounding at the exact limit as a warning.
+            bool Exceeds(float fraction, int limit) => fraction * 100f > limit && !Mathf.Approximately(fraction * 100f, limit);
+            bool white = p.Id == "standard" && Exceeds(r.WhiteRatio, ctx.Options.Warnings.standardWhite) ||
+                         p.Id == "bright" && Exceeds(r.WhiteRatio, ctx.Options.Warnings.brightWhite);
+            bool black = p.Id == "standard" && Exceeds(r.BlackRatio, ctx.Options.Warnings.standardBlack) ||
+                         p.Id == "dark" && Exceeds(r.BlackRatio, ctx.Options.Warnings.darkBlack);
+            var warnings = new List<string>();
+            if (white)
+            {
+                warnings.Add(Tr("白飛び", "Clipped highlights"));
+                ctx.Report.Add(CheckSeverity.Warn, Cat,
+                    Tr($"「{p.DisplayLabel}」で白飛びの可能性があります。光量を下げると {Pct(r.WhiteRatio)} の範囲で模様や陰影が戻ります。",
+                        $"Possible highlight clipping under {p.DisplayLabel}. Lower light restores detail on {Pct(r.WhiteRatio)} of the avatar."),
+                    Tr("ライティングの赤い範囲を確認し、意図しない場合は明るさの上限や発光を見直してください。",
+                        "Check the red areas in Lighting. Review maximum brightness and emission if unintended."));
+            }
+            if (black)
+            {
+                warnings.Add(Tr("黒つぶれ", "Crushed shadows"));
+                ctx.Report.Add(CheckSeverity.Warn, Cat,
+                    Tr($"「{p.DisplayLabel}」で黒つぶれの可能性があります。光量を上げると {Pct(r.BlackRatio)} の範囲で模様や陰影が戻ります。",
+                        $"Possible shadow clipping under {p.DisplayLabel}. Higher light restores detail on {Pct(r.BlackRatio)} of the avatar."),
+                    Tr("ライティングの水色の範囲を確認し、意図しない場合は影色や明るさの下限を見直してください。",
+                        "Check the cyan areas in Lighting. Review shadow color and minimum brightness if unintended."));
+            }
+            if (p.Id == "dark" && r.MeanLuminance > 0.25f && ratio > ctx.Options.Warnings.darkRatio / 100f)
+            {
+                warnings.Add(Tr("暗所で光りすぎ", "Bright in dark"));
+                ctx.Report.Add(CheckSeverity.Warn, Cat, Tr($"暗い場所でも標準の {Pct(ratio)} の明るさがあり、光って見えます。", $"The avatar retains {Pct(ratio)} of standard brightness in the dark."),
+                    Tr("発光（Emission）や明るさの下限を確認してください。", "Check emission and minimum brightness."));
+            }
+            if (warnings.Count > 0) return (string.Join(" / ", warnings), CheckSeverity.Warn);
+
             switch (p.Id)
             {
                 case "standard":
-                    if (r.WhiteRatio > ctx.Options.Warnings.standardWhite / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"標準の明るさでも {Pct(r.WhiteRatio)} が白飛びしています。", $"Clipped highlights cover {Pct(r.WhiteRatio)} under standard lighting."),
-                            Tr("マテリアルの色が明るすぎるか、発光（Emission）が強すぎます。メインカラーや Emission を下げてください。", "Reduce the main color brightness or emission."), Tr("白飛びあり", "Clipped highlights"));
-                    if (r.BlackRatio > ctx.Options.Warnings.standardBlack / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"標準の明るさでも {Pct(r.BlackRatio)} が黒くつぶれています。", $"Crushed shadows cover {Pct(r.BlackRatio)} under standard lighting."),
-                            Tr("影色が濃すぎるか、マテリアルが暗すぎます。影の濃さや明るさの下限を見直してください。", "Review the shadow color and minimum brightness."), Tr("黒つぶれあり", "Crushed shadows"));
-                    return (Tr($"問題なし（平均輝度 {r.MeanLuminance:0.00}）", $"OK (mean {r.MeanLuminance:0.00})"), CheckSeverity.Info);
-
                 case "bright":
-                    if (r.WhiteRatio > ctx.Options.Warnings.brightWhite / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"明るいワールドで {Pct(r.WhiteRatio)} が白飛びします。", $"Clipped highlights cover {Pct(r.WhiteRatio)} in bright light."),
-                            Tr("lilToon なら「明るさの上限（Limit Brightness）」、Poiyomi なら Light Data の上限を設定してください。Light Limit Changer でも調整できます。", "Check the brightness limit in lilToon or Light Data in Poiyomi."), Tr("白飛びあり", "Clipped highlights"));
-                    return (Tr($"白飛び {Pct(r.WhiteRatio)}", $"White {Pct(r.WhiteRatio)}"), CheckSeverity.Info);
+                    return (Tr("警告なし", "No warnings"), CheckSeverity.Info);
 
                 case "dark":
-                    if (r.MeanLuminance > 0.25f && ratio > ctx.Options.Warnings.darkRatio / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"暗い場所でも標準の {Pct(ratio)} の明るさがあり、光って見えます。", $"The avatar retains {Pct(ratio)} of standard brightness in the dark."),
-                            Tr("発光（Emission）や、明るさの下限（lilToon の Min Brightness など）が高すぎます。暗い場所で浮かないよう下げてください。", "Check emission and minimum brightness."), Tr("暗所で光りすぎ", "Bright in dark"));
                     return (Tr($"標準比 {Pct(ratio)}", $"{Pct(ratio)} of standard"), CheckSeverity.Info);
 
                 case "nolight":
@@ -164,7 +186,7 @@ namespace VrcAvatarChecker
                     if (r.BlackRatio > 0.5f)
                         return Issue(ctx, CheckSeverity.Info, Tr($"逆光で正面の {Pct(r.BlackRatio)} が黒くつぶれます。", $"Backlighting crushes {Pct(r.BlackRatio)} of the shadows."),
                             Tr("リムライトや環境光の影響を強めると、逆光でも顔が見えやすくなります。", "Try more rim light or ambient light to keep the face visible."), Tr("黒つぶれあり", "Crushed shadows"));
-                    return (Tr($"黒つぶれ {Pct(r.BlackRatio)}", $"Black {Pct(r.BlackRatio)}"), CheckSeverity.Info);
+                    return (Tr("警告なし", "No warnings"), CheckSeverity.Info);
 
                 case "shadow":
                     if (ratio < 0.25f)
@@ -176,7 +198,7 @@ namespace VrcAvatarChecker
                     if (r.WhiteRatio > 0.25f)
                         return Issue(ctx, CheckSeverity.Info, Tr($"「{p.DisplayLabel}」で {Pct(r.WhiteRatio)} が白飛びします。", $"{p.DisplayLabel} clips {Pct(r.WhiteRatio)} of highlights."),
                             Tr("色付きの強い光に弱い設定です。明るさの上限を設定してください。", "Set a brightness limit for strong colored lights."), Tr("白飛びあり", "Clipped highlights"));
-                    return (Tr($"白飛び {Pct(r.WhiteRatio)}", $"White {Pct(r.WhiteRatio)}"), CheckSeverity.Info);
+                    return (Tr("警告なし", "No warnings"), CheckSeverity.Info);
             }
         }
 

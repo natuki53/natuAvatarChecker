@@ -13,6 +13,7 @@ namespace VrcAvatarChecker
             foreach (var capture in report.Captures)
             {
                 if (capture.texture != null) DestroyImmediate(capture.texture);
+                if (capture.detailTexture != null) DestroyImmediate(capture.detailTexture);
             }
             report.Captures.Clear();
         }

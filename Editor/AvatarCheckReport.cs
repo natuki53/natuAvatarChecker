@@ -88,10 +88,13 @@ namespace VrcAvatarChecker
         public string fileName;
         public float whiteRatio;
         public float blackRatio;
+        public bool detailChecked;
+        public string detailFileName;
         public float meanLuminance;
         public string verdict;     // 一言の判定
         public string severity;    // 判定の重要度
         [NonSerialized] public Texture2D texture;
+        [NonSerialized] public Texture2D detailTexture;
     }
 
     /// <summary>シェーダーがブロックされたときの予測（マテリアル単位）。</summary>

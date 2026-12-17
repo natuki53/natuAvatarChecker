@@ -865,15 +865,23 @@ namespace VrcAvatarChecker
             });
         }
 
+        private bool showDetailLoss;
+
         private void DrawCaptureGrid(List<CaptureInfo> captures)
         {
+            bool marked = captures.Any(c => c.detailTexture);
+            using (new EditorGUI.DisabledScope(!marked))
+                showDetailLoss = EditorGUILayout.ToggleLeft(Tr("検出箇所を表示（赤＝白飛び、水色＝黒つぶれ）",
+                    "Show detail loss (red = highlights, cyan = shadows)"), showDetailLoss);
+            GUILayout.Label(Tr("照明の強さだけを変え、模様や陰影が戻る範囲を測定します。", "Measured where detail returns when only the light intensity changes."), UiStyles.Small);
+            Texture2D Display(CaptureInfo c) => showDetailLoss && c.detailTexture ? c.detailTexture : c.texture;
             var zoomed = captures.FirstOrDefault(c => c.id == zoomCapture);
             if (zoomed != null)
             {
                 float h = Mathf.Min(520, position.height * 0.7f);
                 var r = GUILayoutUtility.GetRect(10, h, GUILayout.ExpandWidth(true));
                 EditorGUI.DrawRect(r, UiStyles.Card);
-                GUI.DrawTexture(r, zoomed.texture, ScaleMode.ScaleToFit);
+                GUI.DrawTexture(r, Display(zoomed), ScaleMode.ScaleToFit);
                 if (Event.current.type == EventType.MouseDown && r.Contains(Event.current.mousePosition))
                 {
                     zoomCapture = null;
@@ -899,7 +907,7 @@ namespace VrcAvatarChecker
                         {
                             var img = GUILayoutUtility.GetRect(cardW, cardW * 1.5f, GUILayout.Width(cardW), GUILayout.Height(cardW * 1.5f));
                             EditorGUI.DrawRect(img, UiStyles.Card);
-                            if (c.texture != null) GUI.DrawTexture(img, c.texture, ScaleMode.ScaleToFit);
+                            if (c.texture != null) GUI.DrawTexture(img, Display(c), ScaleMode.ScaleToFit);
                             var sev = UiStyles.SeverityColor(c.severity);
                             EditorGUI.DrawRect(new Rect(img.x, img.yMax - 3, img.width, 3), c.severity == "Info" ? UiStyles.Ok : sev);
                             if (Event.current.type == EventType.MouseDown && img.Contains(Event.current.mousePosition))
@@ -910,7 +918,11 @@ namespace VrcAvatarChecker
                             EditorGUIUtility.AddCursorRect(img, MouseCursor.Zoom);
                             GUILayout.Label(c.label, EditorStyles.boldLabel, GUILayout.Width(cardW));
                             GUILayout.Label(c.verdict, UiStyles.Small, GUILayout.Width(cardW));
-                            GUILayout.Label(Tr($"白飛び {c.whiteRatio * 100:0}% ・ 黒 {c.blackRatio * 100:0}%\n輝度 {c.meanLuminance:0.00}", $"White {c.whiteRatio * 100:0}% / Black {c.blackRatio * 100:0}%\nLuminance {c.meanLuminance:0.00}"), cellLabel, GUILayout.Width(cardW));
+                            string loss = c.detailChecked
+                                ? Tr($"白飛び {LightingChecks.Pct(c.whiteRatio)}　黒つぶれ {LightingChecks.Pct(c.blackRatio)}",
+                                     $"Highlights {LightingChecks.Pct(c.whiteRatio)} / Shadows {LightingChecks.Pct(c.blackRatio)}")
+                                : Tr("光量比較なし", "No light comparison");
+                            GUILayout.Label(loss + Tr($"\n輝度 {c.meanLuminance:0.00}", $"\nLuminance {c.meanLuminance:0.00}"), cellLabel, GUILayout.Width(cardW));
                         }
                         GUILayout.Space(8);
                     }

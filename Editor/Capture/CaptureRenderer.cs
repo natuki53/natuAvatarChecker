@@ -9,6 +9,8 @@ namespace VrcAvatarChecker
     public class CaptureResult
     {
         public Texture2D Image;
+        /// <summary>検出箇所を示す画像。候補がある場合は Image と同様に使用後に破棄する。</summary>
+        public Texture2D DetailImage;
         /// <summary>アバターが写っている画素のうち、白飛びしている割合。</summary>
         public float WhiteRatio;
         /// <summary>アバターが写っている画素のうち、黒つぶれしている割合。</summary>
@@ -75,7 +77,10 @@ namespace VrcAvatarChecker
             return result;
         }
 
-        public static CaptureResult Render(AvatarWorkspace ws, LightingPreset preset, Bounds bounds, int width, int height)
+        public static CaptureResult Render(AvatarWorkspace ws, LightingPreset preset, Bounds bounds, int width, int height) =>
+            Render(ws, preset, bounds, width, height, true);
+
+        internal static CaptureResult Render(AvatarWorkspace ws, LightingPreset preset, Bounds bounds, int width, int height, bool checkDetail)
         {
             var created = new List<GameObject>();
             var occluderMat = ws.Own(new Material(Shader.Find("Standard")));
@@ -98,13 +103,37 @@ namespace VrcAvatarChecker
             QualitySettings.shadowDistance = Mathf.Max(oldShadowDistance, 30f);
 
             var rt = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-            Color[] onBlack, onWhite;
             Unsupported.SetOverrideLightingSettings(ws.Scene);
             try
             {
                 LightingPresets.ApplyAmbient(preset.Ambient);
-                onBlack = RenderOnce(cam, rt, Color.black);
-                onWhite = RenderOnce(cam, rt, Color.white);
+                var current = ReadFrame(cam, rt);
+                Color32[] dimmer = null, brighter = null;
+                if (checkDetail && preset.Id != "nolight")
+                {
+                    // Reuse the camera and light positions. Only vary the studio lights,
+                    // never the scene lights, avatar materials or the shared presets.
+                    Color32[] Reference(float factor)
+                    {
+                        for (int i = 0; i < preset.Lights.Length; i++)
+                            created[i].GetComponent<Light>().intensity = preset.Lights[i].Intensity * factor;
+                        var ambient = QualitySettings.activeColorSpace == ColorSpace.Linear
+                            ? (preset.Ambient.linear * factor).gamma : preset.Ambient * factor;
+                        LightingPresets.ApplyAmbient(ambient);
+                        return ReadFrame(cam, rt);
+                    }
+                    bool white = false, black = false;
+                    foreach (var p in current)
+                    {
+                        if (p.a < LightingDetail.Opaque) continue;
+                        white |= LightingDetail.Highlight(p);
+                        black |= LightingDetail.Shadow(p);
+                        if (white && black) break;
+                    }
+                    if (white) dimmer = Reference(0.25f);
+                    if (black) brighter = Reference(4f);
+                }
+                return Analyze(current, dimmer, brighter, width, height, preset.Background);
             }
             finally
             {
@@ -113,8 +142,6 @@ namespace VrcAvatarChecker
                 RenderTexture.ReleaseTemporary(rt);
                 foreach (var go in created) Object.DestroyImmediate(go);
             }
-
-            return Analyze(onBlack, onWhite, width, height, preset.Background);
         }
 
         /// <summary>アバター全身が収まるように、正面（+Z 側）からカメラを置く。</summary>
@@ -131,64 +158,82 @@ namespace VrcAvatarChecker
             cam.aspect = aspect;
         }
 
-        private static Color[] RenderOnce(Camera cam, RenderTexture rt, Color background)
+        private static Color32[] ReadFrame(Camera cam, RenderTexture rt)
         {
-            cam.backgroundColor = background;
-            cam.targetTexture = rt;
-            cam.Render();
-            cam.targetTexture = null;
-
-            var prev = RenderTexture.active;
-            RenderTexture.active = rt;
-            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false, false);
-            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
-            tex.Apply();
-            RenderTexture.active = prev;
-            var pixels = tex.GetPixels();
-            Object.DestroyImmediate(tex);
-            return pixels;
+            var black = RenderOnce(cam, rt, Color.black);
+            var white = RenderOnce(cam, rt, Color.white);
+            for (int i = 0; i < black.Length; i++)
+            {
+                var b = black[i];
+                var w = white[i];
+                // Over black: a*F. Over white: a*F + (1-a).
+                int delta = w.r - b.r + w.g - b.g + w.b - b.b;
+                black[i].a = (byte)Mathf.Clamp(255 - (delta + 1) / 3, 0, 255);
+            }
+            return black;
         }
 
-        /// <summary>
-        /// 黒背景と白背景の 2 枚から、アバターの不透明度と色を取り出して判定値を計算し、
-        /// 表示用に背景色の上へ合成した画像を作る。
-        /// </summary>
-        private static CaptureResult Analyze(Color[] onBlack, Color[] onWhite, int width, int height, Color background)
+        private static Color32[] RenderOnce(Camera cam, RenderTexture rt, Color background)
         {
-            var output = new Color[onBlack.Length];
+            var prev = RenderTexture.active;
+            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false, false);
+            try
+            {
+                cam.backgroundColor = background;
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+                return tex.GetPixels32();
+            }
+            finally
+            {
+                cam.targetTexture = null;
+                RenderTexture.active = prev;
+                Object.DestroyImmediate(tex);
+            }
+        }
+
+        internal static CaptureResult Analyze(Color32[] current, Color32[] dimmer, Color32[] brighter, int width, int height, Color background)
+        {
+            var output = new Color32[current.Length];
+            var marks = new List<int>();
             int covered = 0, white = 0, black = 0;
             double lumSum = 0;
             var bg = new Color(background.r * 0.6f + 0.1f, background.g * 0.6f + 0.1f, background.b * 0.6f + 0.1f, 1f);
 
-            for (int i = 0; i < onBlack.Length; i++)
+            for (int i = 0; i < current.Length; i++)
             {
-                var b = onBlack[i];
-                var w = onWhite[i];
-                // 黒背景: C = a*F、白背景: C = a*F + (1-a)
-                float alpha = 1f - ((w.r - b.r) + (w.g - b.g) + (w.b - b.b)) / 3f;
-                alpha = Mathf.Clamp01(alpha);
-                output[i] = new Color(b.r + (1 - alpha) * bg.r, b.g + (1 - alpha) * bg.g, b.b + (1 - alpha) * bg.b, 1f);
+                Color b = current[i];
+                output[i] = new Color(b.r + (1 - b.a) * bg.r, b.g + (1 - b.a) * bg.g, b.b + (1 - b.a) * bg.b, 1f);
 
-                if (alpha < 0.98f) continue;
+                if (current[i].a < LightingDetail.Opaque) continue;
                 covered++;
                 float lum = 0.2126f * b.r + 0.7152f * b.g + 0.0722f * b.b;
                 lumSum += lum;
-                if (b.r >= 0.97f && b.g >= 0.97f && b.b >= 0.97f) white++;
-                if (lum <= 0.03f) black++;
+                if (dimmer != null && LightingDetail.Lost(current, dimmer, width, i, true)) { white++; marks.Add(i); }
+                if (brighter != null && LightingDetail.Lost(current, brighter, width, i, false)) { black++; marks.Add(i); }
             }
 
-            var image = new Texture2D(width, height, TextureFormat.RGBA32, false, false)
+            Texture2D MakeImage()
             {
-                hideFlags = HideFlags.HideAndDontSave,
-                wrapMode = TextureWrapMode.Clamp,
-            };
-            image.SetPixels(output);
-            image.Apply();
+                var texture = new Texture2D(width, height, TextureFormat.RGBA32, false, false)
+                {
+                    hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp
+                };
+                texture.SetPixels32(output);
+                texture.Apply();
+                return texture;
+            }
+            var image = MakeImage();
+            foreach (int i in marks)
+                output[i] = LightingDetail.Highlight(current[i]) ? LightingDetail.HighlightMark : LightingDetail.ShadowMark;
 
             return new CaptureResult
             {
                 Image = image,
-                Coverage = (float)covered / onBlack.Length,
+                DetailImage = marks.Count == 0 ? null : MakeImage(),
+                Coverage = (float)covered / current.Length,
                 WhiteRatio = covered > 0 ? (float)white / covered : 0f,
                 BlackRatio = covered > 0 ? (float)black / covered : 0f,
                 MeanLuminance = covered > 0 ? (float)(lumSum / covered) : 0f,

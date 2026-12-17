@@ -28,6 +28,8 @@ namespace VrcAvatarChecker
             {
                 Directory.CreateDirectory(imagesDir);
                 File.WriteAllBytes(Path.Combine(imagesDir, c.fileName), c.texture.EncodeToPNG());
+                if (c.detailTexture != null)
+                    File.WriteAllBytes(Path.Combine(imagesDir, c.detailFileName), c.detailTexture.EncodeToPNG());
             }
 
             var md = Path.Combine(folder, "report.md");
@@ -144,11 +146,15 @@ namespace VrcAvatarChecker
             {
                 sb.AppendLine(Tr("## ライティング", "## Lighting"));
                 sb.AppendLine();
+                sb.AppendLine(Tr("光量を変えると模様や陰影が戻る範囲を示します。検出画像では赤が白飛び、水色が黒つぶれです。", "Marked areas regain detail at a different light level. Red shows clipped highlights and cyan shows crushed shadows."));
+                sb.AppendLine();
                 sb.AppendLine(Tr("| 条件 | 画像 | 判定 | 白飛び | 黒つぶれ | 平均輝度 |", "| Preset | Image | Result | Highlights | Shadows | Mean luminance |"));
                 sb.AppendLine("|---|---|---|---:|---:|---:|");
                 foreach (var c in lighting)
                 {
-                    sb.AppendLine($"| **{Esc(c.label)}**<br>{Esc(c.description)} | <img src=\"images/{c.fileName}\" width=\"120\"> | {Esc(c.verdict)} | {c.whiteRatio * 100:0}% | {c.blackRatio * 100:0}% | {c.meanLuminance:0.00} |");
+                    string mark = string.IsNullOrEmpty(c.detailFileName) ? "" : $"<br>[{Tr("検出画像", "Detail loss")}](images/{c.detailFileName})";
+                    string Percent(float value) => c.detailChecked ? LightingChecks.Pct(value) : "—";
+                    sb.AppendLine($"| **{Esc(c.label)}**<br>{Esc(c.description)} | <img src=\"images/{c.fileName}\" width=\"120\">{mark} | {Esc(c.verdict)} | {Percent(c.whiteRatio)} | {Percent(c.blackRatio)} | {c.meanLuminance:0.00} |");
                 }
                 sb.AppendLine();
             }

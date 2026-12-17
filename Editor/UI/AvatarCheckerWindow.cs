@@ -22,7 +22,9 @@ namespace VrcAvatarChecker
         public const int TabOverview = 0, TabIssues = 1, TabPerformance = 2, TabLighting = 3, TabFallback = 4;
 
         [SerializeField] private GameObject target;
+        [SerializeField] private GameObject comparisonAvatar;
         [SerializeField] private string previewTargetId;
+        [SerializeField] private string previewComparisonId;
         [SerializeField] private int tab;
         [SerializeField] private bool optNdmf = true;
         [SerializeField] private bool optLighting = true;
@@ -63,11 +65,13 @@ namespace VrcAvatarChecker
         public void SetTarget(GameObject go)
         {
             previewTargetId = null;
+            previewComparisonId = null;
             var root = AvatarChecker.FindAvatarRoot(go);
             var next = root != null ? root : go;
             if (next != target || next == null)
             {
                 ResetResults();
+                comparisonAvatar = null;
                 platformMode = AvatarPlatform.Auto;
             }
             target = next;
@@ -79,12 +83,17 @@ namespace VrcAvatarChecker
         internal void RememberPreviewTarget()
         {
             previewTargetId = target ? GlobalObjectId.GetGlobalObjectIdSlow(target).ToString() : null;
+            previewComparisonId = comparisonAvatar ? GlobalObjectId.GetGlobalObjectIdSlow(comparisonAvatar).ToString() : null;
         }
 
         internal void RestorePreviewTarget()
         {
             var saved = previewTargetId;
             previewTargetId = null;
+            var comparison = previewComparisonId;
+            previewComparisonId = null;
+            if (!comparisonAvatar && !string.IsNullOrEmpty(comparison) && GlobalObjectId.TryParse(comparison, out var otherId))
+                comparisonAvatar = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(otherId) as GameObject;
             if (target || string.IsNullOrEmpty(saved) || !GlobalObjectId.TryParse(saved, out var id)) return;
             var restored = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as GameObject;
             if (!restored) return;
@@ -119,6 +128,7 @@ namespace VrcAvatarChecker
                 {
                     Warnings = CheckerPreferences.instance.warnings,
                     Platform = platformMode,
+                    ComparisonAvatar = comparisonAvatar,
                     ApplyNdmf = optNdmf,
                     CaptureLighting = optLighting,
                     CaptureFallback = optFallback,
@@ -230,6 +240,12 @@ namespace VrcAvatarChecker
                         optNdmf = EditorGUILayout.ToggleLeft(Tr("NDMF を適用したコピーを検査", "Check a copy processed by NDMF"), optNdmf);
                         optLighting = EditorGUILayout.ToggleLeft(Tr("8 種類の照明で撮影", "Capture 8 lighting presets"), optLighting);
                         optFallback = EditorGUILayout.ToggleLeft(Tr("セーフティを8種類の照明で撮影", "Capture Safety under 8 lighting presets"), optFallback);
+                        EditorGUI.BeginChangeCheck();
+                        comparisonAvatar = (GameObject)EditorGUILayout.ObjectField(
+                            new GUIContent(Tr("PC / Quest 比較先", "PC / Quest counterpart"),
+                                Tr("任意。もう一方の版のアバターを指定して再検査します。", "Optional. Assign the other avatar variant and recheck.")),
+                            comparisonAvatar, typeof(GameObject), true);
+                        if (EditorGUI.EndChangeCheck()) { ResetResults(); expandSettings = true; GUIUtility.ExitGUI(); }
                     }
                 }
                 using (new EditorGUI.DisabledScope(!valid || running || LocalAvatarTest.Busy || EditorApplication.isPlayingOrWillChangePlaymode))
@@ -412,7 +428,7 @@ namespace VrcAvatarChecker
             {
                 var prev = GUI.contentColor;
                 if (mark.HasValue) GUI.contentColor = mark.Value;
-                GUILayout.Label(key, EditorStyles.miniBoldLabel, GUILayout.Width(170));
+                GUILayout.Label(new GUIContent(key, key), UiStyles.MetricLabel, GUILayout.Width(170));
                 GUI.contentColor = prev;
                 GUILayout.Label(value, UiStyles.Small);
             }

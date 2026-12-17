@@ -31,6 +31,7 @@ namespace VrcAvatarChecker
         {
             public VRCAvatarDescriptor.AnimLayerType Type;
             public AnimatorController Controller;
+            public readonly Dictionary<AnimationClip, AnimationClip> Overrides = new();
         }
 
         public static void Run(CheckContext ctx)
@@ -42,8 +43,18 @@ namespace VrcAvatarChecker
                 foreach (var l in d.baseAnimationLayers.Concat(d.specialAnimationLayers ?? new VRCAvatarDescriptor.CustomAnimLayer[0]))
                 {
                     if (l.isDefault || l.animatorController == null) continue;
-                    var controller = ToController(l.animatorController);
-                    if (controller != null) layers.Add(new LayerInfo { Type = l.type, Controller = controller });
+                    var info = new LayerInfo { Type = l.type };
+                    var runtime = l.animatorController;
+                    while (runtime is AnimatorOverrideController aoc)
+                    {
+                        var entries = new List<KeyValuePair<AnimationClip, AnimationClip>>();
+                        aoc.GetOverrides(entries);
+                        foreach (var kv in entries)
+                            if (kv.Key && kv.Value && !info.Overrides.ContainsKey(kv.Key)) info.Overrides.Add(kv.Key, kv.Value);
+                        runtime = aoc.runtimeAnimatorController;
+                    }
+                    info.Controller = runtime as AnimatorController;
+                    if (info.Controller) layers.Add(info);
                 }
             }
 
@@ -61,6 +72,7 @@ namespace VrcAvatarChecker
                 CheckController(ctx, layer);
             }
 
+            ctx.Animations.Report(ctx);
             // Expression パラメーターが Animator のどこにもない
             var expr = d.customExpressions ? d.expressionParameters : null;
             if (expr != null && expr.parameters != null)
@@ -72,16 +84,10 @@ namespace VrcAvatarChecker
                 {
                     ctx.AddAsset(CheckSeverity.Info, Cat,
                         Tr($"Expression パラメーターのうち {unused.Count} 個がどのアニメーターにもありません: {AvatarPaths.Summarize(unused, 5)}", $"{unused.Count} expression parameters are missing from all Animators, including {AvatarPaths.Summarize(unused, 5)}."),
-                        Tr("メニューを操作しても何も起きません。OSC や PhysBone 用でなければ、アニメーター側にパラメーターを追加するか削除してください。", "Unless used by OSC or PhysBones, add them to an Animator or remove them."),
+                        Tr("メニューで動かす場合は Animator 側の名前を確認してください。OSC や PhysBone 専用なら変更不要です。", "Check the Animator names for menu actions. OSC or PhysBone-only parameters may be intentional."),
                         ctx.OriginalDescriptor.expressionParameters);
                 }
             }
-        }
-
-        private static AnimatorController ToController(RuntimeAnimatorController rac)
-        {
-            while (rac is AnimatorOverrideController aoc) rac = aoc.runtimeAnimatorController;
-            return rac as AnimatorController;
         }
 
         private static void CheckController(CheckContext ctx, LayerInfo layer)
@@ -92,17 +98,27 @@ namespace VrcAvatarChecker
             var asset = OriginalController(ctx, layer.Type) ?? (Object)controller;
 
             int wdOn = 0, wdOff = 0;
+            int totalOn = 0, totalOff = 0;
             var emptyWdOff = new List<string>();
+            var directOff = new List<string>();
             var missing = new Dictionary<string, string>(); // パラメーター名 -> 使っている場所
 
-            foreach (var animLayer in controller.layers)
+            var controllerLayers = controller.layers;
+            if (layer.Type == VRCAvatarDescriptor.AnimLayerType.FX && controllerLayers.Length > 0)
+                ctx.Animations.AddFxMask(controllerLayers[0].avatarMask);
+            foreach (var animLayer in controllerLayers)
             {
                 if (animLayer.stateMachine == null) continue;
-                foreach (var (state, smPath) in AllStates(animLayer.stateMachine, animLayer.name))
+                var states = AllStates(animLayer.stateMachine, animLayer.name).ToList();
+                foreach (var (state, smPath) in states)
                 {
-                    // 遷移の 1 本もない、BlendTree の Direct 用などの「空の器」は数えない
+                    var location = $"{label} / {smPath}/{state.name}";
+                    ctx.Animations.Motion(ctx, layer.Type, animLayer.avatarMask, location, state.motion, layer.Overrides);
+                    foreach (var b in state.behaviours) ctx.Animations.Behaviour(ctx, b, location);
                     bool isDirectBlend = state.motion is BlendTree bt && bt.blendType == BlendTreeType.Direct;
-                    if (!isDirectBlend)
+                    if (state.writeDefaultValues) totalOn++; else totalOff++;
+                    if (isDirectBlend && !state.writeDefaultValues) directOff.Add($"{smPath}/{state.name}");
+                    if (!isDirectBlend && (states.Count > 1 || state.transitions.Length > 0))
                     {
                         if (state.writeDefaultValues) wdOn++; else wdOff++;
                     }
@@ -149,7 +165,7 @@ namespace VrcAvatarChecker
                 foreach (var n in DriverParameterNames(b)) Use(n, where);
             }
 
-            ctx.Report.AddMetric(Tr($"アニメーター {layer.Type}", $"Animator {layer.Type}"), Tr($"レイヤー {controller.layers.Length} / パラメーター {paramNames.Count} / WD オン {wdOn}・オフ {wdOff}", $"Layers {controller.layers.Length} / Parameters {paramNames.Count} / Write Defaults on {wdOn}, off {wdOff}"));
+            ctx.Report.AddMetric(Tr($"アニメーター {layer.Type}", $"Animator {layer.Type}"), Tr($"レイヤー {controllerLayers.Length} / パラメーター {paramNames.Count} / WD オン {totalOn}・オフ {totalOff}", $"Layers {controllerLayers.Length} / Parameters {paramNames.Count} / Write Defaults on {totalOn}, off {totalOff}"));
 
             if (wdOn > 0 && wdOff > 0)
             {
@@ -159,6 +175,10 @@ namespace VrcAvatarChecker
                     Tr("表情やギミックが戻らない・効かない原因になります。どちらかに揃えてください（Modular Avatar の Merge Animator は既存に合わせる設定があります）。", "Use a consistent setting to keep expressions and features working. Merge Animator can match existing states."),
                     asset);
             }
+            if (directOff.Count > 0)
+                ctx.AddAsset(CheckSeverity.Info, Cat,
+                    Tr($"{label} で Direct Blend Tree の Write Defaults がオフです。", $"{label} uses Direct Blend Trees with Write Defaults off.") + " " + AvatarPaths.Summarize(directOff),
+                    Tr("値が残る場合は該当ステートで Write Defaults をオンにして動作を確認してください。", "If values persist, test with Write Defaults enabled on these states."), asset);
             if (emptyWdOff.Count > 0)
             {
                 ctx.AddAsset(CheckSeverity.Info, Cat,

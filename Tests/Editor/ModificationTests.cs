@@ -1,0 +1,332 @@
+using System.Collections.Generic;
+using System.Linq;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Dynamics.Contact.Components;
+using VRC.SDK3.Dynamics.PhysBone.Components;
+using VRC.SDKBase;
+using Menu = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu;
+using Parameters = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionParameters;
+
+namespace VrcAvatarChecker.Tests
+{
+    public class ModificationTests
+    {
+        private readonly List<Object> owned = new();
+        private GameObject root;
+        private VRCAvatarDescriptor avatar;
+        private Menu menu;
+        private Parameters parameters;
+
+        private T Own<T>(T obj) where T : Object { owned.Add(obj); return obj; }
+
+        private GameObject Child(string name, GameObject parent = null)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent((parent ? parent : root).transform, false);
+            return go;
+        }
+
+        [SetUp]
+        public void SetUp()
+        {
+            root = new GameObject("Avatar");
+            avatar = root.AddComponent<VRCAvatarDescriptor>();
+            avatar.customExpressions = true;
+            avatar.expressionsMenu = menu = Own(ScriptableObject.CreateInstance<Menu>());
+            menu.controls = new List<Menu.Control>();
+            avatar.expressionParameters = parameters = Own(ScriptableObject.CreateInstance<Parameters>());
+            parameters.parameters = new[] { new Parameters.Parameter { name = "Hat", networkSynced = true, valueType = Parameters.ValueType.Bool } };
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            Object.DestroyImmediate(root);
+            foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
+            owned.Clear();
+        }
+
+        private AvatarCheckReport Run(System.Action<CheckContext> inspect)
+        {
+            using var ws = AvatarWorkspace.Create(root, false);
+            var ctx = new CheckContext
+            {
+                Report = new AvatarCheckReport("Test", "Test"), Workspace = ws, OriginalDescriptor = avatar,
+                CopyDescriptor = ws.Copy.GetComponent<VRCAvatarDescriptor>(),
+                Options = new CheckOptions { ApplyNdmf = false, CaptureLighting = false, CaptureFallback = false }
+            };
+            inspect(ctx);
+            return ctx.Report;
+        }
+
+        [Test]
+        public void DeepSharedMenuIsValidButCycleAndNineControlsAreNot()
+        {
+            var page = menu;
+            for (var i = 0; i < 10; i++)
+            {
+                var next = Own(ScriptableObject.CreateInstance<Menu>());
+                next.controls = new List<Menu.Control>();
+                page.controls.Add(new Menu.Control { type = Menu.Control.ControlType.SubMenu, subMenu = next });
+                page = next;
+            }
+            menu.controls.Add(new Menu.Control { type = Menu.Control.ControlType.SubMenu, subMenu = page });
+            Assert.IsEmpty(Run(ExpressionChecks.Run).Items);
+            page.controls.Add(new Menu.Control { type = Menu.Control.ControlType.SubMenu, subMenu = menu });
+            for (int i = 0; i < 8; i++) page.controls.Add(new Menu.Control { type = Menu.Control.ControlType.Button });
+            Assert.AreEqual(2, Run(ExpressionChecks.Run).ErrorCount);
+        }
+
+        [Test]
+        public void CheckMenuAxesAndAllowOptionalParameter()
+        {
+            var radial = new Menu.Control { name = "Size", type = Menu.Control.ControlType.RadialPuppet,
+                subParameters = new[] { new Menu.Control.Parameter { name = "Hat" } } };
+            menu.controls.Add(radial);
+            Assert.AreEqual(1, Run(ExpressionChecks.Run).ErrorCount);
+            parameters.parameters[0].valueType = Parameters.ValueType.Float;
+            Assert.IsEmpty(Run(ExpressionChecks.Run).Items);
+            radial.parameter = new Menu.Control.Parameter { name = "OldHat" };
+            var report = Run(ExpressionChecks.Run);
+            Assert.AreEqual(1, report.ErrorCount);
+            StringAssert.Contains("OldHat", report.Items.Single().message);
+            Assert.IsTrue(report.Metrics.Any(m => m.value.Contains("Synced ON")));
+        }
+
+        [Test]
+        public void ContactAllowsExternalSenderAndReportsInvalidConfiguration()
+        {
+            var r = Child("Touch").AddComponent<VRCContactReceiver>();
+            r.allowOthers = true;
+            r.allowSelf = false;
+            r.collisionTags = new List<string> { "SomeExternalSender" };
+            Assert.IsEmpty(Run(ComponentChecks.Run).Items);
+            r.collisionTags.Clear();
+            r.allowOthers = false;
+            Assert.AreEqual(2, Run(ComponentChecks.Run).WarnCount);
+        }
+
+        [Test]
+        public void AnimationChecksBothCurveTypesAndRespectsOverrides()
+        {
+            var clip = Own(new AnimationClip { name = "HatToggle" });
+            var replacement = Own(new AnimationClip { name = "Repaired" });
+            var material = Own(new Material(Shader.Find("Standard")));
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("OldHat", typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0, 1, 1));
+            AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("OldHat", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                new[] { new ObjectReferenceKeyframe { time = 0, value = material } });
+            var overrides = new Dictionary<AnimationClip, AnimationClip>();
+            void Inspect(CheckContext ctx)
+            {
+                ctx.Animations.Motion(ctx, VRCAvatarDescriptor.AnimLayerType.FX, null, "Show", clip, overrides);
+                ctx.Animations.Report(ctx);
+            }
+            var report = Run(Inspect);
+            Assert.AreEqual(2, report.Metrics.Count(m => m.value.Contains("OldHat")));
+            Assert.AreEqual(0, report.WarnCount);
+            overrides[clip] = replacement;
+            Assert.IsEmpty(Run(Inspect).Items);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TrackingRestoreIsCheckedAcrossStates(bool restore)
+        {
+            var off = Own(ScriptableObject.CreateInstance<VRCAnimatorTrackingControl>());
+            var on = Own(ScriptableObject.CreateInstance<VRCAnimatorTrackingControl>());
+            off.trackingMouth = VRC_AnimatorTrackingControl.TrackingType.Animation;
+            on.trackingMouth = VRC_AnimatorTrackingControl.TrackingType.Tracking;
+            var report = Run(ctx =>
+            {
+                ctx.Animations.Behaviour(ctx, off, "Smile");
+                if (restore) ctx.Animations.Behaviour(ctx, on, "Reset");
+                ctx.Animations.Report(ctx);
+            });
+            Assert.AreEqual(restore ? 0 : 1, report.InfoCount);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void RandomDriverOnSyncedValueChecksLocalOnly(bool local)
+        {
+            var driver = Own(ScriptableObject.CreateInstance<VRCAvatarParameterDriver>());
+            driver.localOnly = local;
+            driver.parameters = new() { new() { name = "Hat", type = VRC_AvatarParameterDriver.ChangeType.Random } };
+            var report = Run(ctx =>
+            {
+                ctx.Animations.Behaviour(ctx, driver, "Random");
+                ctx.Animations.Report(ctx);
+            });
+            Assert.AreEqual(local ? 0 : 1, report.InfoCount);
+        }
+
+        [Test]
+        public void ContactTagCaseIsOnlyAdvice()
+        {
+            var receiver = Child("Touch").AddComponent<VRCContactReceiver>();
+            receiver.allowSelf = true;
+            receiver.collisionTags = new List<string> { "TouchHat" };
+            var sender = Child("Sender").AddComponent<VRCContactSender>();
+            sender.collisionTags = new List<string> { "touchhat" };
+            Assert.AreEqual(1, Run(ComponentChecks.Run).InfoCount);
+            sender.collisionTags.Add("TouchHat");
+            Assert.IsEmpty(Run(ComponentChecks.Run).Items);
+        }
+
+        [Test]
+        public void QuestListsUnsupportedComponentsWithoutChangingPcResult()
+        {
+            Child("Light").AddComponent<Light>();
+            var report = Run(ctx => { ctx.Report.Platform = AvatarPlatform.Quest; ComponentChecks.Run(ctx); });
+            Assert.IsTrue(report.Items.Any(i => i.message.Contains("Quest") && i.message.Contains("Light")));
+            Assert.IsFalse(Run(ComponentChecks.Run).Items.Any(i => i.message.Contains("Quest")));
+        }
+
+        [Test]
+        public void StreamingRequiredOnlyForIncludedMipmappedTextures()
+        {
+            var path = AssetDatabase.GenerateUniqueAssetPath("Assets/CheckerStreamingTest.png");
+            var image = Own(new Texture2D(32, 32));
+            var mesh = Child("Cube");
+            var renderer = mesh.AddComponent<MeshRenderer>();
+            mesh.AddComponent<MeshFilter>().sharedMesh = Resources.GetBuiltinResource<Mesh>("Cube.fbx");
+            var mat = Own(new Material(Shader.Find("Standard")));
+            renderer.sharedMaterial = mat;
+            try
+            {
+                System.IO.File.WriteAllBytes(path, image.EncodeToPNG());
+                AssetDatabase.ImportAsset(path);
+                int Check(bool mip, bool streaming)
+                {
+                    var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+                    importer.mipmapEnabled = mip;
+                    importer.streamingMipmaps = streaming;
+                    importer.SaveAndReimport();
+                    mat.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                    return Run(MaterialChecks.Run).Items.Count(i => i.message.Contains("Streaming Mip Maps"));
+                }
+                Assert.AreEqual(0, Check(false, false));
+                Assert.AreEqual(0, Check(true, true));
+                Assert.AreEqual(1, Check(true, false));
+                mesh.tag = "EditorOnly";
+                Assert.AreEqual(0, Check(true, false));
+            }
+            finally { AssetDatabase.DeleteAsset(path); }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void BoundsCheckUsesDeformedVertices(bool tooSmall)
+        {
+            var go = Child("Sleeve");
+            var bone = Child("Shoulder");
+            bone.transform.localPosition = Vector3.up;
+            var smr = go.AddComponent<SkinnedMeshRenderer>();
+            var mesh = Own(new Mesh());
+            mesh.vertices = new[] { Vector3.up, Vector3.up + Vector3.right, Vector3.up + Vector3.forward };
+            mesh.triangles = new[] { 0, 1, 2 };
+            mesh.bindposes = new[] { bone.transform.worldToLocalMatrix * go.transform.localToWorldMatrix };
+            mesh.boneWeights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1 }, 3).ToArray();
+            smr.sharedMesh = mesh;
+            smr.bones = new[] { bone.transform };
+            smr.rootBone = bone.transform;
+            smr.localBounds = new Bounds(new Vector3(0.5f, 0, 0.5f), tooSmall ? Vector3.one * 0.1f : Vector3.one * 1.1f);
+            var report = Run(MaterialChecks.Run);
+            Assert.AreEqual(tooSmall, report.Items.Any(i => i.message.Contains("Bounds") || i.message.Contains("bounds")));
+        }
+
+        [Test]
+        public void BlendshapeSyncHonorsRenamingAndDetectsBrokenReferences()
+        {
+            var type = System.Type.GetType("nadena.dev.modular_avatar.core.ModularAvatarBlendshapeSync, nadena.dev.modular-avatar.core");
+            if (type == null) Assert.Ignore("Requires Modular Avatar");
+            GameObject Shape(string name)
+            {
+                var go = Child(name);
+                var mesh = Own(new Mesh { vertices = new[] { Vector3.zero } });
+                mesh.AddBlendShapeFrame(name, 100, new[] { Vector3.one }, null, null);
+                go.AddComponent<SkinnedMeshRenderer>().sharedMesh = mesh;
+                return go;
+            }
+            Component Link(GameObject from, GameObject to, string key)
+            {
+                var c = to.AddComponent(type);
+                using var so = new SerializedObject(c);
+                var list = so.FindProperty("Bindings");
+                list.arraySize = 1;
+                var binding = list.GetArrayElementAtIndex(0);
+                binding.FindPropertyRelative("ReferenceMesh.referencePath").stringValue = from.name;
+                binding.FindPropertyRelative("Blendshape").stringValue = key;
+                binding.FindPropertyRelative("LocalBlendshape").stringValue = to.name;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                return c;
+            }
+            var body = Shape("Body");
+            var dress = Shape("Dress");
+            Link(body, dress, body.name);
+            Assert.IsEmpty(Run(ModularAvatarChecks.Run).Items);
+            Link(dress, Shape("Tie"), dress.name);
+            Assert.AreEqual(1, Run(ModularAvatarChecks.Run).WarnCount);
+            Link(body, Shape("Ribbon"), "Nonexistent");
+            Assert.AreEqual(2, Run(ModularAvatarChecks.Run).WarnCount);
+        }
+
+        [Test]
+        public void MergeArmatureRejectsSelfAndAcceptsBaseArmature()
+        {
+            var type = System.Type.GetType("nadena.dev.modular_avatar.core.ModularAvatarMergeArmature, nadena.dev.modular-avatar.core");
+            if (type == null) Assert.Ignore("Requires Modular Avatar");
+            Child("BaseRig");
+            var c = Child("OutfitRig").AddComponent(type);
+            using var so = new SerializedObject(c);
+            var path = so.FindProperty("mergeTarget.referencePath");
+            path.stringValue = "OutfitRig";
+            so.ApplyModifiedPropertiesWithoutUndo();
+            Assert.AreEqual(1, Run(ModularAvatarChecks.Run).WarnCount);
+            path.stringValue = "BaseRig";
+            so.ApplyModifiedPropertiesWithoutUndo();
+            Assert.IsEmpty(Run(ModularAvatarChecks.Run).Items);
+        }
+
+        [Test]
+        public void ConstraintReferenceCurveIsNotAWeightCurve()
+        {
+            var go = Child("Item");
+            go.AddComponent<UnityEngine.Animations.ParentConstraint>();
+            var clip = Own(new AnimationClip());
+            var type = typeof(UnityEngine.Animations.ParentConstraint);
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Item", type, "m_Weight"), AnimationCurve.Linear(0, 0, 1, 1));
+            void Inspect(CheckContext ctx)
+            {
+                ctx.Animations.Motion(ctx, VRCAvatarDescriptor.AnimLayerType.FX, null, "PickUp", clip, new());
+                ctx.Animations.Report(ctx);
+            }
+            Assert.IsEmpty(Run(Inspect).Items);
+            AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve("Item", type, "m_Sources.Array.data[0].sourceTransform"),
+                new[] { new ObjectReferenceKeyframe { time = 0, value = root.transform } });
+            Assert.AreEqual(1, Run(Inspect).InfoCount);
+        }
+
+        [Test]
+        public void CrossPlatformNamesAloneAreNotWarnings()
+        {
+            var other = Own(new GameObject("Other")).AddComponent<VRCAvatarDescriptor>();
+            var p = Own(ScriptableObject.CreateInstance<Parameters>());
+            other.customExpressions = true;
+            other.expressionParameters = p;
+            p.parameters = new[] { new Parameters.Parameter { name = "Cap", valueType = Parameters.ValueType.Bool, networkSynced = true } };
+            var snapshot = new PlatformComparison(avatar);
+            var options = new CheckOptions { ApplyNdmf = false, ComparisonAvatar = other.gameObject };
+            var report = new AvatarCheckReport("Test", "Test");
+            snapshot.Compare(root, options, report);
+            Assert.AreEqual(0, report.WarnCount);
+            Assert.AreEqual(1, report.InfoCount);
+            p.parameters[0].valueType = Parameters.ValueType.Float;
+            snapshot.Compare(root, options, report);
+            Assert.AreEqual(1, report.WarnCount);
+        }
+    }
+}

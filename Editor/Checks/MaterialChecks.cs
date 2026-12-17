@@ -24,7 +24,12 @@ namespace VrcAvatarChecker
                     if (material) materials.Add(material);
                 Mesh mesh = null;
                 if (r is SkinnedMeshRenderer smr) mesh = smr.sharedMesh;
-                else if (r is MeshRenderer) mesh = r.GetComponent<MeshFilter>()?.sharedMesh;
+                else if (r is MeshRenderer)
+                {
+                    // Unity returns a fake null in the editor, so avoid ?. on components.
+                    var filter = r.GetComponent<MeshFilter>();
+                    mesh = filter ? filter.sharedMesh : null;
+                }
                 else continue; // パーティクルなどは対象外
 
                 if (mesh == null)
@@ -145,14 +150,14 @@ namespace VrcAvatarChecker
             if (!smr.enabled || !smr.gameObject.activeInHierarchy || smr.updateWhenOffscreen ||
                 smr.forceRenderingOff || smr.sharedMesh.vertexCount == 0 || smr.bones.Any(t => !t)) return;
             var bounds = smr.localBounds;
-            // BakeMesh(false) yields vertices in renderer transform space. The culling
-            // bounds on a skinned renderer are relative to its root bone when present.
+            // BakeMesh(true) yields vertices in renderer local space; false would include the
+            // renderer scale again. The culling bounds are relative to the root bone when present.
             var toBounds = (smr.rootBone ? smr.rootBone : smr.transform).worldToLocalMatrix * smr.transform.localToWorldMatrix;
             bounds.Expand(0.01f);
             var baked = new Mesh();
             try
             {
-                smr.BakeMesh(baked, false);
+                smr.BakeMesh(baked, true);
                 int outside = 0;
                 foreach (var v in baked.vertices)
                     if (!bounds.Contains(toBounds.MultiplyPoint3x4(v))) outside++;

@@ -266,16 +266,20 @@ namespace VrcAvatarChecker.Tests
         }
 
         [Test]
-        public void AvatarMaskInheritsNearestAncestorForAddedChildBones()
+        public void AvatarMaskBlocksAddedChildBonesWithoutOwnEntry()
         {
+            // Unity 2022.3 does not animate a transform missing from a non-empty mask,
+            // even when its parent entry is enabled.
             var mask = Own(new AvatarMask { transformCount = 2 });
             mask.SetTransformPath(0, "Armature");
             mask.SetTransformActive(0, false);
             mask.SetTransformPath(1, "Armature/LeftHand");
             mask.SetTransformActive(1, true);
-            Assert.IsTrue(AnimationUsage.Allows(mask, "Armature/LeftHand/AddedRing"));
-            Assert.IsFalse(AnimationUsage.Allows(mask, "Armature/AddedSkirt"));
+            Assert.IsTrue(AnimationUsage.Allows(mask, "Armature/LeftHand"));
+            Assert.IsFalse(AnimationUsage.Allows(mask, "Armature"));
+            Assert.IsFalse(AnimationUsage.Allows(mask, "Armature/LeftHand/AddedRing"));
             Assert.IsFalse(AnimationUsage.Allows(mask, "UnlistedProp"));
+            Assert.IsTrue(AnimationUsage.Allows(Own(new AvatarMask()), "Armature/LeftHand/AddedRing"));
         }
 
         [Test]
@@ -332,16 +336,21 @@ namespace VrcAvatarChecker.Tests
             finally { AssetDatabase.DeleteAsset(path); }
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public void BoundsCheckUsesDeformedVertices(bool tooSmall)
+        [TestCase(true, 1f)]
+        [TestCase(false, 1f)]
+        // FBX imports often leave a 100x scale on the renderer.
+        [TestCase(true, 100f)]
+        [TestCase(false, 100f)]
+        public void BoundsCheckUsesDeformedVertices(bool tooSmall, float scale)
         {
             var go = Child("Sleeve");
+            go.transform.localScale = Vector3.one * scale;
             var bone = Child("Shoulder");
             bone.transform.localPosition = Vector3.up;
             var smr = go.AddComponent<SkinnedMeshRenderer>();
             var mesh = Own(new Mesh());
-            mesh.vertices = new[] { Vector3.up, Vector3.up + Vector3.right, Vector3.up + Vector3.forward };
+            mesh.vertices = new[] { Vector3.up, Vector3.up + Vector3.right, Vector3.up + Vector3.forward }
+                .Select(v => v / scale).ToArray();
             mesh.triangles = new[] { 0, 1, 2 };
             mesh.bindposes = new[] { bone.transform.worldToLocalMatrix * go.transform.localToWorldMatrix };
             mesh.boneWeights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1 }, 3).ToArray();
@@ -387,6 +396,17 @@ namespace VrcAvatarChecker.Tests
             Assert.AreEqual(1, Run(ModularAvatarChecks.Run).WarnCount);
             Link(body, Shape("Ribbon"), "Nonexistent");
             Assert.AreEqual(2, Run(ModularAvatarChecks.Run).WarnCount);
+            // A source without a SkinnedMeshRenderer is reported, not thrown.
+            Link(Child("Bone"), Shape("Bow"), "Bow");
+            Assert.AreEqual(3, Run(ModularAvatarChecks.Run).WarnCount);
+        }
+
+        [Test]
+        public void MeshRendererWithoutFilterIsReportedWithoutStoppingChecks()
+        {
+            Child("Broken").AddComponent<MeshRenderer>();
+            var report = Run(MaterialChecks.Run);
+            Assert.IsTrue(report.Items.Any(i => i.message.Contains("Broken")));
         }
 
         [Test]

@@ -34,14 +34,17 @@ namespace VrcAvatarChecker
                             Tr("統合先にアバター本体の対応するボーンを指定してください。", "Choose the corresponding bone on the base avatar."), c.transform);
                 }
                 if (type != Namespace + "ModularAvatarBlendshapeSync" || !(Field(c, "Bindings") is IEnumerable bindings)) continue;
-                var local = c.GetComponent<SkinnedMeshRenderer>()?.sharedMesh;
+                var localRenderer = c.GetComponent<SkinnedMeshRenderer>();
+                var local = localRenderer ? localRenderer.sharedMesh : null;
                 foreach (var binding in bindings)
                 {
                     var reference = Field(binding, "ReferenceMesh");
                     var get = reference?.GetType().GetMethod("Get", new[] { typeof(Component) });
                     if (reference != null && get == null) continue;
                     var source = get?.Invoke(reference, new object[] { c }) as GameObject;
-                    var remote = source ? source.GetComponent<SkinnedMeshRenderer>()?.sharedMesh : null;
+                    // Unity returns a fake null in the editor, so avoid ?. on components.
+                    var remoteRenderer = source ? source.GetComponent<SkinnedMeshRenderer>() : null;
+                    var remote = remoteRenderer ? remoteRenderer.sharedMesh : null;
                     var shape = Field(binding, "Blendshape") as string;
                     var dest = Field(binding, "LocalBlendshape") as string;
                     if (string.IsNullOrWhiteSpace(dest)) dest = shape;

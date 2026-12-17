@@ -7,7 +7,7 @@
 - メニューの未定義パラメーター（コントロールの種類で使用する軸のみ）、Puppet の軸への Bool 指定、テクスチャの Streaming Mip Maps の設定漏れを検出します。
 - MA Blendshape Sync の参照、MA Merge Armature の統合先、初期姿勢で衣装の頂点が Bounds からはみ出す箇所を確認します。
 - PhysBone の末端や分岐、アニメーションと併用するボーンの Is Animated、Contact Receiver の受信許可・タグ・Proximity の出力先を確認します。
-- アニメーションの参照切れ、Tracking Control の戻し忘れ、Direct Blend Tree の Write Defaults、Gesture と FX のマスク（追加した子ボーンを含む）、Parameter Driver の同期、Constraint の参照先の変更を確認できます。
+- アニメーションの参照切れ、Tracking Control の戻し忘れ、Direct Blend Tree の Write Defaults、Gesture と FX のマスク、Parameter Driver の同期、Constraint の参照先の変更を確認できます。
 - 検査設定で PC 版と Quest 版の同期対象パラメーターの並び・型やボーンの違いを比較できます。Quest の検査では非対応の Light、AudioSource、Cloth、Camera を表示します。
 - 概要の「環境と指標」にメニューの Synced・Saved と lilToon の明るさ設定を追加し、長い項目名を折り返して表示します。
 

@@ -104,17 +104,14 @@ namespace VrcAvatarChecker
             uses.Add($"{state} / {clip.name}");
         }
 
+        // Unity blocks transforms missing from a non-empty mask, even when an ancestor
+        // is enabled, so added child bones need their own entry.
         internal static bool Allows(AvatarMask mask, string path)
         {
             if (!mask || mask.transformCount == 0) return true;
-            for (string candidate = path; ; )
-            {
-                for (int i = 0; i < mask.transformCount; i++)
-                    if (mask.GetTransformPath(i) == candidate) return mask.GetTransformActive(i);
-                if (string.IsNullOrEmpty(candidate)) return false;
-                int slash = candidate.LastIndexOf('/');
-                candidate = slash >= 0 ? candidate.Substring(0, slash) : "";
-            }
+            for (int i = 0; i < mask.transformCount; i++)
+                if (mask.GetTransformPath(i) == path) return mask.GetTransformActive(i);
+            return false;
         }
 
         internal void Report(CheckContext ctx)

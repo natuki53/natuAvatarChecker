@@ -1,0 +1,9 @@
+{
+  "name": "natuAvatarChecker.Editor.Tests",
+  "references": ["natuAvatarChecker.Editor", "VRC.SDK3A", "VRC.SDKBase"],
+  "includePlatforms": ["Editor"],
+  "overrideReferences": true,
+  "precompiledReferences": ["VRCSDK3A.dll", "VRCSDKBase.dll"],
+  "optionalUnityReferences": ["TestAssemblies"],
+  "autoReferenced": false
+}

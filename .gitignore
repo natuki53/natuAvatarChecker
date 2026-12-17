@@ -1,0 +1,14 @@
+.idea/
+.vs/
+.vscode/
+*.csproj
+*.sln
+*.user
+.DS_Store
+Thumbs.db
+/natuAvatarCheckerReports/
+/AvatarCheckReports/
+/TestResults*.xml
+*.unitypackage
+*.zip
+*.zip.meta

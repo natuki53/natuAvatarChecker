@@ -1,0 +1,12 @@
+{
+  "name": "com.natuki.natuavatarchecker",
+  "displayName": "natuAvatarChecker",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": { "name": "natuki53" },
+  "unity": "2022.3",
+  "description": "VRChat アバターのアップロード前に設定やパフォーマンス、見た目を検査する Unity エディター拡張です。",
+  "vpmDependencies": {
+    "com.vrchat.avatars": ">=3.0.0"
+  }
+}

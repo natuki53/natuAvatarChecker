@@ -1,6 +1,6 @@
 # 開発とコントリビューション
 
-不具合の報告、誤検出の再現手順、ドキュメントの改善、コードの変更を歓迎します。[操作ガイド](docs/index.md) と [変更履歴](CHANGELOG.md) もご覧ください。
+不具合の報告、誤検出の再現手順、ドキュメントの改善、コードの変更を歓迎します。[操作ガイド](docs/guide/index.md) と [変更履歴](CHANGELOG.md) もご覧ください。
 
 ## 不具合を報告する
 
@@ -12,7 +12,7 @@ GitHub Issues で同じ症状の報告があるか確認してください。新
 
 ## 開発環境を用意する
 
-このリポジトリは Unity のローカルパッケージです。動作確認用の Unity プロジェクトは別に用意します。検証したバージョンは [操作ガイド](docs/index.md#動作環境) に記載しています。
+このリポジトリは Unity のローカルパッケージです。動作確認用の Unity プロジェクトは別に用意します。検証したバージョンは [操作ガイド](docs/guide/index.md#動作環境) に記載しています。
 
 1. VRChat SDK - Avatars を導入したプロジェクトを用意します。
 2. このリポジトリを Unity プロジェクトの外にクローンします。
@@ -61,6 +61,23 @@ Unity Test Framework を導入し、**Window > General > Test Runner > EditMode*
 - Unity のアセットは対応する `.meta` と一緒に管理します。ファイルを移動するときは GUID を維持してください。
 - 利用者に影響する変更は `CHANGELOG.md` にまとめます。外部素材を追加するときは、出典、ライセンス、加工内容を `THIRD_PARTY_NOTICES.md` に記載してください。
 - 変更の目的、再現手順、確認した環境と結果、未確認の項目を記載してください。個人の設定、生成したレポートや ZIP、再配布できない素材は含めないでください。
+
+## 操作ガイドを更新する
+
+GitHub Pages は main の docs フォルダーから公開します。トップページは [docs/index.html](docs/index.html) と docs/assets/css/home.css、ガイド本文は [docs/guide/index.md](docs/guide/index.md)、共通の表示は docs/_layouts/default.html と docs/assets/css/guide.css、目次・検索と画像の拡大は docs/assets/js/guide.js で管理します。見出しを変えるときは既存のリンク先も確認してください。
+
+ロゴとアイコンは docs/assets/brand、スクリーンショットは docs/assets/screenshots に配置します。配布 ZIP にはガイド本文と README 用の SVG 4 点を収録します。ガイド本文では画像のリンクに公開先の URL を指定し、Pages のレイアウトが表示時に相対パスに置き換えます。画像を更新したら、説明、代替テキスト、画像サイズも見直してください。
+
+Docker と Python 3 がある環境では、リポジトリ直下の PowerShell から次の手順でプレビューできます。
+
+```powershell
+$web = [IO.Directory]::CreateTempSubdirectory('checker-site-').FullName
+$site = New-Item -ItemType Directory -Path "$web/natuAvatarChecker"
+docker run --rm -e GITHUB_WORKSPACE=/work -e INPUT_SOURCE=docs -e INPUT_DESTINATION=site -e GITHUB_REPOSITORY=natuki53/natuAvatarChecker -e GITHUB_API_URL=https://api.github.com --mount "type=bind,source=$PWD/docs,destination=/work/docs,readonly" --mount "type=bind,source=$site,destination=/work/site" ghcr.io/actions/jekyll-build-pages:latest
+python -m http.server 5174 --bind 127.0.0.1 --directory $web
+```
+
+[トップページ](http://127.0.0.1:5174/natuAvatarChecker/) と [操作ガイド](http://127.0.0.1:5174/natuAvatarChecker/guide/) を開き、目次からの移動と画像の拡大を確認します。本文を編集したときは再ビルドしてください。
 
 ## 配布用 ZIP を確認する
 

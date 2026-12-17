@@ -7,14 +7,18 @@ if ($manifest.name -cne 'com.natuki.natuavatarchecker' -or
 
 $roots = @('package.json', 'README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'LICENSE.md',
            'THIRD_PARTY_NOTICES.md', 'Editor', 'Tests', 'docs')
-$paths = $roots + @($roots | ForEach-Object { "$_.meta" })
+# Only the guide and the README logos are needed from the Pages site.
+$docs = @('docs/guide/index.md', 'docs/assets/brand/natuAvatarChecker-black.svg',
+          'docs/assets/brand/natuAvatarChecker-white.svg', 'docs/assets/brand/natuAvatarChecker-icon-black.svg',
+          'docs/assets/brand/natuAvatarChecker-icon-white.svg')
+$paths = @($roots | Where-Object { $_ -ne 'docs' }) + $docs +
+         @($roots + $docs | ForEach-Object { "$_.meta" }) + @('docs/guide.meta', 'docs/assets.meta', 'docs/assets/brand.meta')
 $files = git ls-tree -r --name-only HEAD -- $paths
-if ('docs/index.md' -cnotin $files) { throw 'Missing usage guide' }
+foreach ($path in $paths) {
+    if ($path -notin 'Editor', 'Tests' -and $path -cnotin $files) { throw "Missing package file $path" }
+}
 $changelog = git show HEAD:CHANGELOG.md
 if ("## $($manifest.version)" -cnotin $changelog) { throw 'Missing changelog entry for package version' }
-foreach ($root in $roots) {
-    if ("$root.meta" -cnotin $files) { throw "Missing metadata for $root" }
-}
 $guids = @{}
 foreach ($file in $files) {
     if ($file.EndsWith('.meta')) {
@@ -25,7 +29,7 @@ foreach ($file in $files) {
         $guids[$line.Line] = $file
     } else {
         $previewClip = $file -cmatch '^Editor/Lab/Motions/Studio_[a-z0-9_]+\.anim$'
-        if (!$previewClip -and $file -cne 'docs/index.md' -and $file -cnotin $roots -and $file -cnotmatch '^(Editor|Tests)/[a-zA-Z0-9_./-]+\.(cs|asmdef)$') {
+        if (!$previewClip -and $file -cnotin $docs -and $file -cnotin $roots -and $file -cnotmatch '^(Editor|Tests)/[a-zA-Z0-9_./-]+\.(cs|asmdef)$') {
             throw "Unexpected package file $file"
         }
         if ("$file.meta" -cnotin $files) { throw "Missing metadata for $file" }

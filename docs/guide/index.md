@@ -55,6 +55,8 @@ https://natuki53.github.io/vpm/index.json
 
 Windows 11 で動作確認しています。NDMF 1.15.3 と Gesture Manager 3.9.9 との連携も確認しています。どちらも任意です。
 
+Apple シリコン搭載の Mac（macOS 27.2.1）でも動作確認済みです。Unity 2022.3.22f1 で、アバターの検査、撮影、Play モードでのプレビュー、ビルド容量の計測を確認しました。
+
 ## 検査する
 
 1. Unity で **Tools → natuAvatarChecker → 検査ウィンドウを開く** を選びます。

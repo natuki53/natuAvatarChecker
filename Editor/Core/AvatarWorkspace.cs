@@ -210,6 +210,13 @@ namespace VrcAvatarChecker
 
     public static class AvatarPaths
     {
+        internal static bool EditorOnly(Transform t)
+        {
+            for (; t; t = t.parent)
+                if (t.CompareTag("EditorOnly")) return true;
+            return false;
+        }
+
         public static string RelativePath(Transform root, Transform t)
         {
             if (t == null) return null;

@@ -19,9 +19,17 @@ namespace VrcAvatarChecker
 
             foreach (var r in ctx.Copy.GetComponentsInChildren<Renderer>(true))
             {
+                if (AvatarPaths.EditorOnly(r.transform)) continue;
+                foreach (var material in r.sharedMaterials)
+                    if (material) materials.Add(material);
                 Mesh mesh = null;
                 if (r is SkinnedMeshRenderer smr) mesh = smr.sharedMesh;
-                else if (r is MeshRenderer) mesh = r.GetComponent<MeshFilter>()?.sharedMesh;
+                else if (r is MeshRenderer)
+                {
+                    // Unity returns a fake null in the editor, so avoid ?. on components.
+                    var filter = r.GetComponent<MeshFilter>();
+                    mesh = filter ? filter.sharedMesh : null;
+                }
                 else continue; // パーティクルなどは対象外
 
                 if (mesh == null)
@@ -41,7 +49,6 @@ namespace VrcAvatarChecker
                             Tr("VRChat ではピンク色で表示されます。正しいマテリアルを割り当ててください。", "Assign a material to prevent pink rendering."), r.transform);
                         continue;
                     }
-                    materials.Add(m);
                     if (IsPink(m) && pinkReported.Add(m))
                     {
                         var shaderName = m.shader != null ? m.shader.name : Tr("シェーダーなし", "Missing shader");
@@ -60,6 +67,7 @@ namespace VrcAvatarChecker
                 if (r is SkinnedMeshRenderer skinned)
                 {
                     CheckBones(ctx, skinned, mesh, unweightedBroken);
+                    CheckBounds(ctx, skinned);
                 }
             }
 
@@ -137,6 +145,36 @@ namespace VrcAvatarChecker
             }
         }
 
+        private static void CheckBounds(CheckContext ctx, SkinnedMeshRenderer smr)
+        {
+            if (!smr.enabled || !smr.gameObject.activeInHierarchy || smr.updateWhenOffscreen ||
+                smr.forceRenderingOff || smr.sharedMesh.vertexCount == 0 || smr.bones.Any(t => !t)) return;
+            var bounds = smr.localBounds;
+            // BakeMesh(true) yields vertices in renderer local space; false would include the
+            // renderer scale again. The culling bounds are relative to the root bone when present.
+            var worldToBounds = (smr.rootBone ? smr.rootBone : smr.transform).worldToLocalMatrix;
+            var toBounds = worldToBounds * smr.transform.localToWorldMatrix;
+            // Each matrix row gives the local units per world metre along a face normal.
+            // Expand adds to the full size, so 1 cm keeps a 5 mm tolerance on each side.
+            float Units(int axis) => ((Vector3)worldToBounds.GetRow(axis)).magnitude;
+            bounds.Expand(new Vector3(Units(0), Units(1), Units(2)) * 0.01f);
+            var baked = new Mesh();
+            try
+            {
+                smr.BakeMesh(baked, true);
+                int outside = 0;
+                foreach (var v in baked.vertices)
+                    if (!bounds.Contains(toBounds.MultiplyPoint3x4(v))) outside++;
+                if (outside > 0)
+                    ctx.AddOnCopy(CheckSeverity.Info, Cat,
+                        Tr($"「{ctx.Display(smr.transform)}」で初期姿勢の頂点 {outside} 個が Bounds の外にあります。",
+                            $"{ctx.Display(smr.transform)} has {outside} vertices outside its bounds in the initial pose."),
+                        Tr("近づくと衣装が消える場合は、Root Bone と MA Mesh Settings の Bounds を確認してください。",
+                            "If the outfit disappears up close, check Root Bone and MA Mesh Settings bounds."), smr.transform);
+            }
+            finally { Object.DestroyImmediate(baked); }
+        }
+
         private static void CheckTextures(CheckContext ctx, HashSet<Material> materials)
         {
             var uncompressed = new List<Texture>();
@@ -153,6 +191,13 @@ namespace VrcAvatarChecker
                     if (!(m.GetTexture(prop) is Texture2D tex) || !seen.Add(tex)) continue;
                     var importer = AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(tex)) as TextureImporter;
                     if (importer == null) continue;
+
+                    if (importer.mipmapEnabled && !importer.streamingMipmaps)
+                        ctx.AddAsset(CheckSeverity.Error, Cat,
+                            Tr($"「{tex.name}」は Mip Map が有効ですが Streaming Mip Maps がオフです。",
+                                $"{tex.name} has mipmaps but Streaming Mip Maps is off."),
+                            Tr("SDK の検証でエラーになります。画像の Import Settings で Streaming Mip Maps を有効にして Apply を押してください。",
+                                "The SDK rejects this setting. Enable Streaming Mip Maps in Import Settings and apply."), tex);
 
                     int size = Mathf.Max(tex.width, tex.height);
                     if (importer.textureCompression == TextureImporterCompression.Uncompressed && size >= 512) uncompressed.Add(tex);

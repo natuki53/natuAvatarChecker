@@ -16,16 +16,19 @@ namespace VrcAvatarChecker
         public static void Run(CheckContext ctx)
         {
             var renderers = ctx.Copy.GetComponentsInChildren<Renderer>(true)
-                .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
+                .Where(r => (r is SkinnedMeshRenderer || r is MeshRenderer) && !AvatarPaths.EditorOnly(r.transform))
                 .ToList();
 
             var predictions = new Dictionary<Material, FallbackPrediction>();
             var firstUser = new Dictionary<Material, Renderer>();
+            var visible = new HashSet<Material>();
             foreach (var r in renderers)
             {
                 foreach (var m in r.sharedMaterials)
                 {
-                    if (m == null || predictions.ContainsKey(m)) continue;
+                    if (m == null) continue;
+                    if (r.enabled && r.gameObject.activeInHierarchy && !r.forceRenderingOff) visible.Add(m);
+                    if (predictions.ContainsKey(m)) continue;
                     predictions[m] = FallbackPredictor.Predict(m);
                     firstUser[m] = r;
                 }
@@ -36,8 +39,7 @@ namespace VrcAvatarChecker
                 var m = kv.Key;
                 var p = kv.Value;
                 var path = ctx.Workspace.MapToOriginal(ctx.Workspace.PathInCopy(firstUser[m].transform));
-                var severity = p.Outcome == FallbackOutcome.Standard ? CheckSeverity.Warn :
-                    p.Outcome == FallbackOutcome.Hidden ? CheckSeverity.Info : CheckSeverity.Info;
+                var severity = visible.Contains(m) ? CheckSettings(ctx, m, p) : CheckSeverity.Info;
                 ctx.Report.Fallback.Add(new FallbackRow
                 {
                     material = m.name,
@@ -53,32 +55,12 @@ namespace VrcAvatarChecker
 
             var toStandard = predictions.Where(kv => kv.Value.Outcome == FallbackOutcome.Standard).Select(kv => kv.Key).ToList();
             var hidden = predictions.Where(kv => kv.Value.Outcome == FallbackOutcome.Hidden).Select(kv => kv.Key).ToList();
-            var noMainTex = predictions
-                .Where(kv => kv.Value.Outcome != FallbackOutcome.Hidden && kv.Value.Outcome != FallbackOutcome.Unchanged)
-                .Where(kv => !kv.Key.HasProperty("_MainTex") || kv.Key.GetTexture("_MainTex") == null)
-                .Where(kv => kv.Key.GetTexturePropertyNames().Any(n => kv.Key.GetTexture(n) != null))
-                .Select(kv => kv.Key).ToList();
-
-            if (toStandard.Count > 0)
-            {
-                ctx.AddAsset(CheckSeverity.Warn, Cat,
-                    Tr($"シェーダーがブロックされると Standard になるマテリアルが {toStandard.Count} 個あります: {AvatarPaths.Summarize(toStandard.Select(m => m.name), 4)}", $"{toStandard.Count} materials fall back to Standard, including {AvatarPaths.Summarize(toStandard.Select(m => m.name), 4)}."),
-                    Tr("テカリや暗さで見た目が大きく変わります。シェーダーの設定で VRCFallback（Toon など）を指定してください（lilToon・Poiyomi はマテリアルの設定から選べます）。", "Set VRCFallback to Toon or a similar option if the result is too shiny or dark."),
-                    OriginalMaterial(ctx, toStandard[0]));
-            }
             if (hidden.Count > 0)
             {
                 ctx.AddAsset(CheckSeverity.Info, Cat,
                     Tr($"シェーダーがブロックされると消えるマテリアルが {hidden.Count} 個あります: {AvatarPaths.Summarize(hidden.Select(m => m.name), 4)}", $"{hidden.Count} materials disappear when shaders are blocked, including {AvatarPaths.Summarize(hidden.Select(m => m.name), 4)}."),
                     Tr("エフェクト用なら問題ありません。体や服に使っている場合は VRCFallback を Toon などにしてください。", "For body or clothing, check the VRCFallback setting. This may be intentional for effects."),
                     OriginalMaterial(ctx, hidden[0]));
-            }
-            if (noMainTex.Count > 0)
-            {
-                ctx.AddAsset(CheckSeverity.Info, Cat,
-                    Tr($"フォールバック時の色の元になる _MainTex が空のマテリアルがあります: {AvatarPaths.Summarize(noMainTex.Select(m => m.name), 4)}", $"Missing fallback texture (_MainTex) on {AvatarPaths.Summarize(noMainTex.Select(m => m.name), 4)}."),
-                    Tr("フォールバック時は _MainTex と _Color だけが引き継がれるため、単色になります。メインテクスチャを _MainTex に入れてください。", "Assign the main texture to _MainTex to avoid solid colors."),
-                    OriginalMaterial(ctx, noMainTex[0]));
             }
 
             ctx.Report.AddMetric(Tr("セーフティ（フォールバック）", "Safety (fallback)"),
@@ -88,6 +70,73 @@ namespace VrcAvatarChecker
             {
                 Capture(ctx, renderers, predictions);
             }
+        }
+
+        // Check the default material settings without relying on the lighting or rendered pixels.
+        private static CheckSeverity CheckSettings(CheckContext ctx, Material m, FallbackPrediction p)
+        {
+            if (p.Outcome == FallbackOutcome.Hidden || p.Outcome == FallbackOutcome.Unchanged)
+                return CheckSeverity.Info;
+
+            bool invalidTag = p.Outcome == FallbackOutcome.Standard && !string.IsNullOrEmpty(p.Tag) && p.Tag != "Standard";
+            if (invalidTag)
+                ctx.AddAsset(CheckSeverity.Warn, Cat,
+                    Tr($"「{m.name}」の VRCFallback「{p.Tag}」を認識できないため、Standard への置き換えを予測しています。",
+                        $"{m.name} has an unrecognized VRCFallback tag ({p.Tag}). The predicted fallback is Standard."),
+                    Tr("シェーダーの VRCFallback の指定を確認してください。", "Check the VRCFallback tag in the shader settings."), OriginalMaterial(ctx, m));
+
+            var severity = invalidTag ? CheckSeverity.Warn : CheckSeverity.Info;
+            if (!m.shader || !m.shader.name.Contains("lilToon") || !m.HasProperty("_MainTexHSVG") ||
+                !m.HasProperty("_MainTex")) return severity;
+
+            var corrections = new List<string>();
+            var hsvg = m.GetVector("_MainTexHSVG");
+            if (!Mathf.Approximately(Mathf.DeltaAngle(0, hsvg.x * 360), 0)) corrections.Add(Tr("色相", "hue"));
+            if (!Mathf.Approximately(hsvg.y, 1)) corrections.Add(Tr("彩度", "saturation"));
+            if (!Mathf.Approximately(hsvg.z, 1)) corrections.Add(Tr("明度", "value"));
+            if (!Mathf.Approximately(hsvg.w, 1)) corrections.Add(Tr("ガンマ", "gamma"));
+            if (m.HasProperty("_MainGradationStrength") && m.GetFloat("_MainGradationStrength") > 0 &&
+                m.HasProperty("_MainGradationTex") && m.GetTexture("_MainGradationTex"))
+                corrections.Add(Tr("グラデーションマップ", "gradation map"));
+
+            var main = m.GetTexture("_MainTex");
+            if (main is Texture2D && corrections.Count > 0)
+            {
+                severity = CheckSeverity.Warn;
+                var names = string.Join(Tr("・", ", "), corrections);
+                ctx.AddAsset(severity, Cat,
+                    Tr($"「{m.name}」の{names}は lilToon で補正しています。シェーダーブロック時は {p.Predicted} に置き換わり、この補正が外れます。",
+                        $"{m.name} uses lilToon color correction ({names}). The {p.Predicted} fallback omits this correction."),
+                    Tr("補正後の色を残すには、マテリアルを複製し、メインカラーの「焼き込み」で別名保存してください。出力した画像が _MainTex に入り、補正が初期値に戻ったことを確認してください。",
+                        "To keep this color, duplicate the material and bake Main Color to a new file. Verify _MainTex uses the result and the correction is reset."),
+                    OriginalMaterial(ctx, m));
+            }
+
+            // A separate decorative layer is intentional in many outfits. Only warn when
+            // the layer supplies a texture but the fallback has no base texture at all.
+            foreach (string layer in new[] { "2nd", "3rd" })
+            {
+                string tex = "_Main" + layer + "Tex";
+                bool Enabled(string key) => m.HasProperty(key) && m.GetFloat(key) > 0;
+                if (!Enabled("_UseMain" + layer + "Tex") || !m.HasProperty(tex) ||
+                    Enabled(tex + "IsDecal") || Enabled(tex + "_UVMode") ||
+                    (m.HasProperty("_Color" + layer) && m.GetColor("_Color" + layer).a <= 0) ||
+                    (m.HasProperty(tex + "_ScrollRotate") && m.GetVector(tex + "_ScrollRotate") != Vector4.zero)) continue;
+                var texture = m.GetTexture(tex);
+                string mask = "_Main" + layer + "BlendMask";
+                if (texture != null && !(texture is Texture2D)) continue;
+                if (!texture && !(m.HasProperty(mask) && m.GetTexture(mask) is Texture2D)) continue;
+                bool missing = texture && !main;
+                if (missing) severity = CheckSeverity.Warn;
+                string source = texture ? tex : mask;
+                ctx.AddAsset(missing ? CheckSeverity.Warn : CheckSeverity.Info, Cat,
+                    Tr($"「{m.name}」のメインカラー {layer}（{source}）は {p.Predicted} で合成されません。" + (missing ? "代わりに使う _MainTex が空です。" : ""),
+                        $"{m.name} uses Main Color {layer} ({source}), which {p.Predicted} does not composite." + (missing ? " The fallback _MainTex is empty." : "")),
+                    Tr("常に表示したい柄や色なら、複製したマテリアルでこのレイヤーをメインテクスチャに焼き込んでください。切り替え用のレイヤーならそのままで構いません。",
+                        "For a permanent design, bake this layer into the main texture on a duplicate material. Leave switchable layers separate."),
+                    OriginalMaterial(ctx, m));
+            }
+            return severity;
         }
 
         public static string OutcomeLabel(FallbackOutcome o)
@@ -106,7 +155,7 @@ namespace VrcAvatarChecker
 
         private static void Capture(CheckContext ctx, List<Renderer> renderers, Dictionary<Material, FallbackPrediction> predictions)
         {
-            var bounds = CaptureRenderer.AvatarBounds(ctx.Copy);
+            var bounds = CaptureRenderer.PrepareCapture(ctx.Workspace);
             var hiddenMat = ctx.Workspace.Own(FallbackPredictor.CreateHiddenMaterial());
             var replacements = new Dictionary<Material, Material>();
             foreach (var kv in predictions)
@@ -131,7 +180,7 @@ namespace VrcAvatarChecker
                     var preset = LightingPresets.All[i];
                     ctx.Options.Progress?.Invoke(Tr($"セーフティを撮影しています（{preset.DisplayLabel}）", $"Capturing Safety ({preset.DisplayLabel})"), 0.82f + 0.17f * i / LightingPresets.All.Length);
                     var result = CaptureRenderer.Render(ctx.Workspace, preset, bounds,
-                        ctx.Options.CaptureWidth, ctx.Options.CaptureHeight);
+                        ctx.Options.CaptureWidth, ctx.Options.CaptureHeight, checkDetail: false);
                     ctx.Report.Captures.Add(new CaptureInfo
                     {
                         id = CaptureId(preset.Id),
@@ -161,6 +210,7 @@ namespace VrcAvatarChecker
             var cleanName = m.name.Replace("(Clone)", "").Trim();
             foreach (var r in ctx.Original.GetComponentsInChildren<Renderer>(true))
             {
+                if (AvatarPaths.EditorOnly(r.transform)) continue;
                 foreach (var om in r.sharedMaterials)
                 {
                     if (om != null && om.name == cleanName) return om;

@@ -7,6 +7,141 @@ namespace VrcAvatarChecker.Tests
 {
     public class ReportTests
     {
+        private static AvatarCheckReport Safety(Material material, bool visible = true, bool capture = false)
+        {
+            var root = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                var renderer = root.GetComponent<Renderer>();
+                renderer.sharedMaterial = material;
+                renderer.enabled = visible;
+                using var workspace = AvatarWorkspace.Create(root, false);
+                var report = new AvatarCheckReport("Test", "Test");
+                FallbackChecks.Run(new CheckContext
+                {
+                    Report = report, Workspace = workspace,
+                    Options = new CheckOptions { CaptureLighting = false, CaptureFallback = capture, CaptureWidth = 64, CaptureHeight = 96 }
+                });
+                return report;
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void DifferentPreviewColorsAloneNeverWarn()
+        {
+            var material = new Material(Shader.Find("Unlit/Color")) { color = Color.red };
+            material.SetOverrideTag("VRCFallback", "Unlit");
+            AvatarCheckReport report = null;
+            try
+            {
+                report = Safety(material, capture: true);
+                Assert.AreEqual(0, report.WarnCount);
+                if (CaptureRenderer.IsAvailable) Assert.AreEqual(LightingPresets.All.Length, report.Captures.Count);
+            }
+            finally
+            {
+                if (report != null) foreach (var c in report.Captures) Object.DestroyImmediate(c.texture);
+                Object.DestroyImmediate(material);
+            }
+        }
+
+        private static Material LilToon()
+        {
+            var shader = Shader.Find("lilToon");
+            if (!shader) Assert.Ignore("Requires lilToon");
+            var material = new Material(shader);
+            material.SetTexture("_MainTex", Texture2D.whiteTexture);
+            material.SetOverrideTag("VRCFallback", "Toon");
+            return material;
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SafetyExcludesEditorOnlyRendererOrAncestor(bool tagParent)
+        {
+            var material = LilToon();
+            var root = new GameObject("Avatar");
+            try
+            {
+                material.SetVector("_MainTexHSVG", new Vector4(0.2f, 0.6f, 1, 1));
+                var holder = new GameObject("Preview");
+                holder.transform.SetParent(root.transform);
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.transform.SetParent(holder.transform);
+                cube.GetComponent<Renderer>().sharedMaterial = material;
+                (tagParent ? holder : cube).tag = "EditorOnly";
+                using var ws = AvatarWorkspace.Create(root, false);
+                var report = new AvatarCheckReport("Test", "Test");
+                FallbackChecks.Run(new CheckContext { Workspace = ws, Report = report,
+                    Options = new CheckOptions { CaptureFallback = false } });
+                Assert.AreEqual(0, report.WarnCount);
+                Assert.IsEmpty(report.Fallback);
+                CaptureRenderer.PrepareCapture(ws);
+                Assert.IsFalse(ws.Copy.GetComponentInChildren<Renderer>(true).enabled);
+                Assert.IsTrue(cube.GetComponent<Renderer>().enabled);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
+        public void OnlyActiveCorrectionsWarnAndResetAfterBaking()
+        {
+            var m = LilToon();
+            try
+            {
+                m.SetFloat("_LightMinLimit", 0.8f);
+                m.SetColor("_Color", Color.red);
+                m.SetFloat("_MainGradationStrength", 1);
+                Assert.AreEqual(0, Safety(m).WarnCount);
+                m.SetTexture("_MainGradationTex", Texture2D.grayTexture);
+                Assert.AreEqual(1, Safety(m).WarnCount);
+                m.SetFloat("_MainGradationStrength", 0);
+                m.SetVector("_MainTexHSVG", new Vector4(0.2f, 0.6f, 1, 1));
+                Assert.AreEqual(0, Safety(m, false).WarnCount);
+                var report = Safety(m);
+                Assert.AreEqual(1, report.WarnCount);
+                Assert.AreEqual("Warn", report.Fallback[0].severity);
+                StringAssert.Contains("Toon", report.Items[0].message);
+                StringAssert.Contains("_MainTex", report.Items[0].hint);
+                m.SetOverrideTag("VRCFallback", "Hidden");
+                Assert.AreEqual(0, Safety(m).WarnCount);
+                m.SetOverrideTag("VRCFallback", "Toon");
+                m.SetVector("_MainTexHSVG", new Vector4(0, 1, 1, 1));
+                Assert.AreEqual(0, Safety(m).WarnCount);
+            }
+            finally { Object.DestroyImmediate(m); }
+        }
+
+        [TestCase("2nd")]
+        [TestCase("3rd")]
+        public void ExtraLayersOnlyWarnForMissingBaseTexture(string layer)
+        {
+            var m = LilToon();
+            try
+            {
+                var key = "_Main" + layer + "Tex";
+                m.SetTexture(key, Texture2D.grayTexture);
+                Assert.IsEmpty(Safety(m).Items);
+                m.SetFloat("_UseMain" + layer + "Tex", 1);
+                var report = Safety(m);
+                Assert.AreEqual(0, report.WarnCount);
+                Assert.AreEqual(1, report.InfoCount);
+                m.SetTexture("_MainTex", null);
+                Assert.AreEqual(1, Safety(m).WarnCount);
+                m.SetFloat(key + "_UVMode", 1);
+                Assert.IsEmpty(Safety(m).Items);
+                m.SetFloat(key + "_UVMode", 0);
+                m.SetColor("_Color" + layer, Color.clear);
+                Assert.IsEmpty(Safety(m).Items);
+            }
+            finally { Object.DestroyImmediate(m); }
+        }
+
         [TestCase("Excellent", "Great")]
         [TestCase("Good", "Good")]
         [TestCase("Medium", "Medium")]

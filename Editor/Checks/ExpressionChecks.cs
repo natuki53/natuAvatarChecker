@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using UnityEditor;
+using Control = VRC.SDK3.Avatars.ScriptableObjects.VRCExpressionsMenu.Control;
 using VRC.SDK3.Avatars.ScriptableObjects;
 using static VrcAvatarChecker.CheckerPreferences;
 
@@ -8,9 +10,7 @@ namespace VrcAvatarChecker
     public static class ExpressionChecks
     {
         private const string Cat = CheckCategory.Expression;
-        // VRChat の仕様値（メニューのコントロール数・階層の上限）
         private const int MenuControlLimit = 8;
-        private const int MenuDepthLimit = 8;
 
         public static void Run(CheckContext ctx)
         {
@@ -81,58 +81,74 @@ namespace VrcAvatarChecker
                 return;
             }
 
-            int menuCount = 0;
-            CheckMenuRecursive(ctx, menu, 1, new HashSet<VRCExpressionsMenu>(), ref menuCount);
-            ctx.Report.AddMetric(Tr("メニュー数", "Menu count"), menuCount.ToString());
+            // A shared submenu can have many parents. Visit it once, tracking the current
+            // branch separately to distinguish a loop from a shared reference.
+            var visited = new HashSet<VRCExpressionsMenu>();
+            var branch = new HashSet<VRCExpressionsMenu>();
+            var pending = new Stack<(VRCExpressionsMenu menu, string path, bool exit)>();
+            pending.Push((menu, menu.name, false));
+            while (pending.Count > 0)
+            {
+                var (page, path, exit) = pending.Pop();
+                if (exit) { branch.Remove(page); continue; }
+                if (!visited.Add(page)) continue;
+                branch.Add(page);
+                pending.Push((page, path, true));
+                if (page.controls == null) continue;
+                var asset = ctx.Workspace.NdmfApplied || !AssetDatabase.Contains(page)
+                    ? ctx.OriginalDescriptor.expressionsMenu : page;
+                if (page.controls.Count > MenuControlLimit)
+                    ctx.AddAsset(CheckSeverity.Error, Cat,
+                        Tr($"「{path}」には {page.controls.Count} 項目あります（上限 {MenuControlLimit}）。", $"{path} has {page.controls.Count} controls (limit {MenuControlLimit})."),
+                        Tr("サブメニューに分けてください。", "Split the controls into submenus."), asset);
+
+                foreach (var c in page.controls)
+                {
+                    if (c == null) continue;
+                    var label = path + " / " + c.name;
+                    CheckReference(ctx, asset, label, c.parameter?.name, ParameterUse.Main);
+                    int axes = c.type == Control.ControlType.RadialPuppet ? 1 :
+                        c.type == Control.ControlType.TwoAxisPuppet ? 2 : c.type == Control.ControlType.FourAxisPuppet ? 4 : 0;
+                    // The SDK checks every serialized name, but only active axes reject Bool.
+                    if (c.subParameters != null)
+                        for (int i = 0; i < c.subParameters.Length; i++)
+                            CheckReference(ctx, asset, label + $" [{i + 1}]", c.subParameters[i]?.name,
+                                i < axes ? ParameterUse.Axis : ParameterUse.Hidden);
+                    if (c.type != Control.ControlType.SubMenu) continue;
+                    if (!c.subMenu)
+                        ctx.AddAsset(CheckSeverity.Warn, Cat, Tr($"サブメニューが未設定です: {label}", $"Missing submenu for {label}."),
+                            Tr("サブメニューを指定するか、項目を削除してください。", "Assign or remove the submenu."), asset);
+                    else if (branch.Contains(c.subMenu))
+                        ctx.AddAsset(CheckSeverity.Error, Cat, Tr($"メニューが循環参照しています: {label}", $"Menu loop at {label}."),
+                            Tr("親メニューへのリンクを確認してください。", "Check links back to parent menus."), asset);
+                    else if (!visited.Contains(c.subMenu)) pending.Push((c.subMenu, label, false));
+                }
+            }
+            ctx.Report.AddMetric(Tr("メニュー数", "Menu count"), visited.Count.ToString());
         }
 
-        private static void CheckMenuRecursive(CheckContext ctx, VRCExpressionsMenu menu, int depth,
-            HashSet<VRCExpressionsMenu> path, ref int menuCount)
+        private enum ParameterUse { Main, Axis, Hidden }
+
+        private static void CheckReference(CheckContext ctx, VRCExpressionsMenu asset, string label, string name, ParameterUse use)
         {
-            menuCount++;
-            path.Add(menu);
-
-            if (depth > MenuDepthLimit)
+            var parameters = ctx.CopyDescriptor.expressionParameters;
+            if (!parameters || string.IsNullOrEmpty(name)) return;
+            var p = parameters.FindParameter(name);
+            if (p == null)
+                ctx.AddAsset(CheckSeverity.Error, Cat,
+                    Tr($"「{label}」の「{name}」が Expression Parameters にありません。", $"{label} references undefined parameter {name}."),
+                    use == ParameterUse.Hidden
+                        ? Tr("種類の変更前に使っていた軸の参照が残っています。SDK は非表示の軸も検査します。元の種類に戻して不要な参照を消し、再度種類を変更してください。",
+                            "The SDK also checks hidden axes. Switch back to the previous control type, clear the stale reference, then switch again.")
+                        : Tr("メニューに旧名が残っていないか、MA Parameters のリネームも含めて確認してください。", "Check the control and MA parameter remapping for stale names."), asset);
+            else if (use != ParameterUse.Hidden)
             {
-                ctx.AddAsset(CheckSeverity.Error, Cat, Tr($"メニューの階層が上限 {MenuDepthLimit} を超えています（{menu.name}）。", $"Menu depth exceeds {MenuDepthLimit} at {menu.name}."),
-                    Tr("サブメニューの入れ子を浅くしてください。", "Use fewer nested submenus."), menu);
+                if (use == ParameterUse.Axis && p.valueType == VRCExpressionParameters.ValueType.Bool)
+                    ctx.AddAsset(CheckSeverity.Error, Cat,
+                        Tr($"「{label}」の軸「{name}」に Bool は使えません。", $"{label} uses Bool for puppet axis {name}."),
+                        Tr("軸には連続値を扱う Float を指定してください。", "Use a Float for continuous input."), asset);
+                ctx.Report.AddMetric(label + " / " + name, $"{p.valueType}   Synced {(p.networkSynced ? "ON" : "OFF")}   Saved {(p.saved ? "ON" : "OFF")}");
             }
-
-            var controls = menu.controls;
-            if (controls == null)
-            {
-                path.Remove(menu);
-                return;
-            }
-
-            if (controls.Count > MenuControlLimit)
-            {
-                ctx.AddAsset(CheckSeverity.Error, Cat, Tr($"メニュー「{menu.name}」のコントロールが {controls.Count} 個あります（上限 {MenuControlLimit}）。", $"Menu {menu.name} has {controls.Count} controls (limit {MenuControlLimit})."),
-                    Tr("サブメニューに分けて 8 個以内にしてください。", "Group controls into submenus with up to 8 controls each."), menu);
-            }
-
-            foreach (var control in controls)
-            {
-                if (control.type != VRCExpressionsMenu.Control.ControlType.SubMenu)
-                {
-                    continue;
-                }
-                if (control.subMenu == null)
-                {
-                    ctx.AddAsset(CheckSeverity.Warn, Cat, Tr($"サブメニューが未設定です: {control.name}", $"Missing submenu for {control.name}."),
-                        Tr("開いても何も表示されません。サブメニューのアセットを指定するか、項目を削除してください。", "Assign a submenu or remove the unused control."), menu);
-                    continue;
-                }
-                if (path.Contains(control.subMenu))
-                {
-                    ctx.AddAsset(CheckSeverity.Error, Cat, Tr($"メニューが循環参照しています: {control.name}", $"Menu loop detected at {control.name}."),
-                        Tr("サブメニューが親メニューを指していないか確認してください。", "Check whether a submenu links back to a parent."), menu);
-                    continue;
-                }
-                CheckMenuRecursive(ctx, control.subMenu, depth + 1, path, ref menuCount);
-            }
-
-            path.Remove(menu);
         }
 
         /// <summary>NDMF が作ったコピーのアセットではなく、元のアバターが指すアセットを返す。</summary>

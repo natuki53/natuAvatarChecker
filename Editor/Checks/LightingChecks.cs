@@ -8,7 +8,7 @@ namespace VrcAvatarChecker
 {
     /// <summary>
     /// ライティングまわりを確認する。
-    /// ・Anchor Override がメッシュごとにばらばらでないか（元のアバターを見る）
+    /// ・MA Mesh Settings などの処理後に Anchor Override を確認する
     /// ・複数のライト条件で撮影し、白飛び・黒つぶれ・暗所での光りすぎを判定する（NDMF 適用後のコピーを撮る）
     /// </summary>
     public static class LightingChecks
@@ -30,36 +30,49 @@ namespace VrcAvatarChecker
 
         private static void CheckAnchorOverride(CheckContext ctx)
         {
-            var renderers = ctx.Original.GetComponentsInChildren<Renderer>(true)
+            var renderers = ctx.Copy.GetComponentsInChildren<Renderer>(true)
                 .Where(r => r is SkinnedMeshRenderer || r is MeshRenderer)
-                .Where(r => !r.CompareTag("EditorOnly"))
+                .Where(r => !AvatarPaths.EditorOnly(r.transform))
                 .ToList();
-            if (renderers.Count <= 1) return;
 
-            var groups = renderers.GroupBy(r => r.probeAnchor).ToList();
-            string Name(Transform t) => t == null ? Tr("未設定", "None") : t.name;
+            // Different materials may deliberately use different lighting. List settings only.
+            var materials = renderers.SelectMany(r => r.sharedMaterials).Where(m => m && m.shader &&
+                m.shader.name.Contains("lilToon") && m.HasProperty("_LightMinLimit") && m.HasProperty("_LightMaxLimit")).Distinct();
+            foreach (var m in materials.OrderBy(m => m.name))
+            {
+                string Value(string key) => m.HasProperty(key) ? m.GetFloat(key).ToString("0.###") : "—";
+                ctx.Report.AddMetric("lilToon / " + m.name,
+                    $"Min {Value("_LightMinLimit")}   Max {Value("_LightMaxLimit")}   As Unlit {Value("_AsUnlit")}   Shadow {Value("_UseShadow")}");
+            }
+            if (renderers.Count <= 1) return;
+            var groups = renderers.Where(r => r.lightProbeUsage != LightProbeUsage.Off).GroupBy(r => r.probeAnchor).ToList();
+            string Name(Transform t) => t == null ? Tr("未設定", "None") :
+                t == ctx.Copy.transform ? ctx.Copy.name : ctx.Display(t);
             ctx.Report.AddMetric("Anchor Override", string.Join(" / ", groups.Select(g => $"{Name(g.Key)} ×{g.Count()}")));
 
             if (groups.Count > 1)
             {
                 var majority = groups.OrderByDescending(g => g.Count()).First();
                 var odd = groups.Where(g => g != majority).SelectMany(g => g).ToList();
-                ctx.AddOnOriginal(CheckSeverity.Warn, Cat,
+                foreach (var group in groups.Where(g => g != majority))
+                    ctx.Report.AddMetric("Anchor Override / " + Name(group.Key),
+                        string.Join(", ", group.Select(r => ctx.Display(r.transform))));
+                ctx.AddOnCopy(CheckSeverity.Warn, Cat,
                     Tr($"Anchor Override がメッシュによって違います（多いのは「{Name(majority.Key)}」、違うものが {odd.Count} 個: {AvatarPaths.Summarize(odd.Select(r => r.name), 4)}）。", $"Anchor Override differs from {Name(majority.Key)} on {odd.Count} meshes including {AvatarPaths.Summarize(odd.Select(r => r.name), 4)}."),
-                    Tr("体と衣装・髪で明るさがずれて、継ぎ目が目立ちます。すべてのメッシュの Anchor Override を同じボーン（Chest や Hips など）にそろえてください。", "Use the same anchor bone on body, clothing and hair to avoid visible lighting seams."),
+                    Tr("意図しない明るさの差がある場合は、MA Mesh Settings や Renderer の Anchor Override を確認してください。", "For unintended lighting seams, check MA Mesh Settings and the renderer probe anchors."),
                     odd[0].transform);
             }
-            else if (groups[0].Key == null)
+            else if (groups.Count == 1 && groups[0].Count() > 1 && groups[0].Key == null)
             {
-                ctx.AddOnOriginal(CheckSeverity.Info, Cat, Tr("どのメッシュにも Anchor Override が設定されていません。", "No meshes have an Anchor Override."),
+                ctx.AddOnCopy(CheckSeverity.Info, Cat, Tr("どのメッシュにも Anchor Override が設定されていません。", "No meshes have an Anchor Override."),
                     Tr("ワールドのライトプローブによっては、メッシュごとに明るさがずれます。全メッシュに同じボーン（Chest や Hips など）を指定すると安定します。", "Set the same anchor on all meshes to sample light probes consistently."),
-                    renderers[0].transform);
+                    groups[0].First().transform);
             }
 
             var probesOff = renderers.Where(r => r.lightProbeUsage == LightProbeUsage.Off).ToList();
             if (probesOff.Count > 0)
             {
-                ctx.AddOnOriginal(CheckSeverity.Warn, Cat,
+                ctx.AddOnCopy(CheckSeverity.Warn, Cat,
                     Tr($"Light Probes がオフのメッシュがあります: {AvatarPaths.Summarize(probesOff.Select(r => r.name), 4)}", $"Light probes are off on {AvatarPaths.Summarize(probesOff.Select(r => r.name), 4)}."),
                     Tr("ワールドの明るさを受け取れず、そのメッシュだけ明るさが浮きます。Light Probes を Blend Probes にしてください。", "Choose Blend Probes to match the lighting of nearby meshes."),
                     probesOff[0].transform);
@@ -68,7 +81,7 @@ namespace VrcAvatarChecker
 
         private static void CaptureAll(CheckContext ctx)
         {
-            var bounds = CaptureRenderer.AvatarBounds(ctx.Copy);
+            var bounds = CaptureRenderer.PrepareCapture(ctx.Workspace);
             var results = new Dictionary<string, CaptureResult>();
             int w = ctx.Options.CaptureWidth, h = ctx.Options.CaptureHeight;
 
@@ -103,39 +116,61 @@ namespace VrcAvatarChecker
                     verdict = verdict,
                     severity = severity.ToString(),
                     texture = r.Image,
+                    detailChecked = preset.Id != "nolight" && r.Coverage >= 0.002f,
+                    detailTexture = r.DetailImage,
+                    detailFileName = r.DetailImage ? $"lighting_{preset.Id}_detail.png" : null,
                 });
             }
         }
 
-        private static string Pct(float v) => $"{v * 100f:0}%";
+        internal static string Pct(float v) => v > 0 && v < 0.001f ? "<0.1%" : $"{v * 100f:0.#}%";
 
         /// <summary>条件ごとの判定。暗所の光りすぎは標準との比で見る（シェーダーの明るさの差に強くするため）。</summary>
-        private static (string, CheckSeverity) Judge(CheckContext ctx, LightingPreset p, CaptureResult r, CaptureResult std)
+        internal static (string, CheckSeverity) Judge(CheckContext ctx, LightingPreset p, CaptureResult r, CaptureResult std)
         {
             if (r.Coverage < 0.002f) return (Tr("アバターが写っていません", "Avatar missing"), CheckSeverity.Info);
             float ratio = std.MeanLuminance > 0.001f ? r.MeanLuminance / std.MeanLuminance : 0f;
 
+            // Compare percentages without treating rounding at the exact limit as a warning.
+            bool Exceeds(float fraction, int limit) => fraction * 100f > limit && !Mathf.Approximately(fraction * 100f, limit);
+            bool white = p.Id == "standard" && Exceeds(r.WhiteRatio, ctx.Options.Warnings.standardWhite) ||
+                         p.Id == "bright" && Exceeds(r.WhiteRatio, ctx.Options.Warnings.brightWhite);
+            bool black = p.Id == "standard" && Exceeds(r.BlackRatio, ctx.Options.Warnings.standardBlack) ||
+                         p.Id == "dark" && Exceeds(r.BlackRatio, ctx.Options.Warnings.darkBlack);
+            var warnings = new List<string>();
+            if (white)
+            {
+                warnings.Add(Tr("白飛び", "Clipped highlights"));
+                ctx.Report.Add(CheckSeverity.Warn, Cat,
+                    Tr($"「{p.DisplayLabel}」で白飛びの可能性があります。光量を下げると {Pct(r.WhiteRatio)} の範囲で模様や陰影が戻ります。",
+                        $"Possible highlight clipping under {p.DisplayLabel}. Lower light restores detail on {Pct(r.WhiteRatio)} of the avatar."),
+                    Tr("ライティングの赤い範囲を確認し、意図しない場合は明るさの上限や発光を見直してください。",
+                        "Check the red areas in Lighting. Review maximum brightness and emission if unintended."));
+            }
+            if (black)
+            {
+                warnings.Add(Tr("黒つぶれ", "Crushed shadows"));
+                ctx.Report.Add(CheckSeverity.Warn, Cat,
+                    Tr($"「{p.DisplayLabel}」で黒つぶれの可能性があります。光量を上げると {Pct(r.BlackRatio)} の範囲で模様や陰影が戻ります。",
+                        $"Possible shadow clipping under {p.DisplayLabel}. Higher light restores detail on {Pct(r.BlackRatio)} of the avatar."),
+                    Tr("ライティングの水色の範囲を確認し、意図しない場合は影色や明るさの下限を見直してください。",
+                        "Check the cyan areas in Lighting. Review shadow color and minimum brightness if unintended."));
+            }
+            if (p.Id == "dark" && r.MeanLuminance > 0.25f && ratio > ctx.Options.Warnings.darkRatio / 100f)
+            {
+                warnings.Add(Tr("暗所で光りすぎ", "Bright in dark"));
+                ctx.Report.Add(CheckSeverity.Warn, Cat, Tr($"暗い場所でも標準の {Pct(ratio)} の明るさがあり、光って見えます。", $"The avatar retains {Pct(ratio)} of standard brightness in the dark."),
+                    Tr("発光（Emission）や明るさの下限を確認してください。", "Check emission and minimum brightness."));
+            }
+            if (warnings.Count > 0) return (string.Join(" / ", warnings), CheckSeverity.Warn);
+
             switch (p.Id)
             {
                 case "standard":
-                    if (r.WhiteRatio > ctx.Options.Warnings.standardWhite / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"標準の明るさでも {Pct(r.WhiteRatio)} が白飛びしています。", $"Clipped highlights cover {Pct(r.WhiteRatio)} under standard lighting."),
-                            Tr("マテリアルの色が明るすぎるか、発光（Emission）が強すぎます。メインカラーや Emission を下げてください。", "Reduce the main color brightness or emission."), Tr("白飛びあり", "Clipped highlights"));
-                    if (r.BlackRatio > ctx.Options.Warnings.standardBlack / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"標準の明るさでも {Pct(r.BlackRatio)} が黒くつぶれています。", $"Crushed shadows cover {Pct(r.BlackRatio)} under standard lighting."),
-                            Tr("影色が濃すぎるか、マテリアルが暗すぎます。影の濃さや明るさの下限を見直してください。", "Review the shadow color and minimum brightness."), Tr("黒つぶれあり", "Crushed shadows"));
-                    return (Tr($"問題なし（平均輝度 {r.MeanLuminance:0.00}）", $"OK (mean {r.MeanLuminance:0.00})"), CheckSeverity.Info);
-
                 case "bright":
-                    if (r.WhiteRatio > ctx.Options.Warnings.brightWhite / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"明るいワールドで {Pct(r.WhiteRatio)} が白飛びします。", $"Clipped highlights cover {Pct(r.WhiteRatio)} in bright light."),
-                            Tr("lilToon なら「明るさの上限（Limit Brightness）」、Poiyomi なら Light Data の上限を設定してください。Light Limit Changer でも調整できます。", "Check the brightness limit in lilToon or Light Data in Poiyomi."), Tr("白飛びあり", "Clipped highlights"));
-                    return (Tr($"白飛び {Pct(r.WhiteRatio)}", $"White {Pct(r.WhiteRatio)}"), CheckSeverity.Info);
+                    return (Tr("警告なし", "No warnings"), CheckSeverity.Info);
 
                 case "dark":
-                    if (r.MeanLuminance > 0.25f && ratio > ctx.Options.Warnings.darkRatio / 100f)
-                        return Issue(ctx, CheckSeverity.Warn, Tr($"暗い場所でも標準の {Pct(ratio)} の明るさがあり、光って見えます。", $"The avatar retains {Pct(ratio)} of standard brightness in the dark."),
-                            Tr("発光（Emission）や、明るさの下限（lilToon の Min Brightness など）が高すぎます。暗い場所で浮かないよう下げてください。", "Check emission and minimum brightness."), Tr("暗所で光りすぎ", "Bright in dark"));
                     return (Tr($"標準比 {Pct(ratio)}", $"{Pct(ratio)} of standard"), CheckSeverity.Info);
 
                 case "nolight":
@@ -151,7 +186,7 @@ namespace VrcAvatarChecker
                     if (r.BlackRatio > 0.5f)
                         return Issue(ctx, CheckSeverity.Info, Tr($"逆光で正面の {Pct(r.BlackRatio)} が黒くつぶれます。", $"Backlighting crushes {Pct(r.BlackRatio)} of the shadows."),
                             Tr("リムライトや環境光の影響を強めると、逆光でも顔が見えやすくなります。", "Try more rim light or ambient light to keep the face visible."), Tr("黒つぶれあり", "Crushed shadows"));
-                    return (Tr($"黒つぶれ {Pct(r.BlackRatio)}", $"Black {Pct(r.BlackRatio)}"), CheckSeverity.Info);
+                    return (Tr("警告なし", "No warnings"), CheckSeverity.Info);
 
                 case "shadow":
                     if (ratio < 0.25f)
@@ -163,7 +198,7 @@ namespace VrcAvatarChecker
                     if (r.WhiteRatio > 0.25f)
                         return Issue(ctx, CheckSeverity.Info, Tr($"「{p.DisplayLabel}」で {Pct(r.WhiteRatio)} が白飛びします。", $"{p.DisplayLabel} clips {Pct(r.WhiteRatio)} of highlights."),
                             Tr("色付きの強い光に弱い設定です。明るさの上限を設定してください。", "Set a brightness limit for strong colored lights."), Tr("白飛びあり", "Clipped highlights"));
-                    return (Tr($"白飛び {Pct(r.WhiteRatio)}", $"White {Pct(r.WhiteRatio)}"), CheckSeverity.Info);
+                    return (Tr("警告なし", "No warnings"), CheckSeverity.Info);
             }
         }
 

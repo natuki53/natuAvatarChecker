@@ -9,6 +9,7 @@ namespace VrcAvatarChecker
     public class CheckOptions
     {
         public AvatarPlatform Platform = AvatarPlatform.Auto;
+        public GameObject ComparisonAvatar;
         /// <summary>NDMF（Modular Avatar など）を適用した後の状態で数える。</summary>
         public bool ApplyNdmf = true;
         /// <summary>複数のライティング条件で撮影して判定する。</summary>
@@ -30,6 +31,7 @@ namespace VrcAvatarChecker
         public AvatarCheckReport Report;
         public AvatarWorkspace Workspace;
         public CheckOptions Options;
+        internal readonly AnimationUsage Animations = new AnimationUsage();
         public VRCAvatarDescriptor OriginalDescriptor;
         public VRCAvatarDescriptor CopyDescriptor;
 
@@ -129,6 +131,7 @@ namespace VrcAvatarChecker
             }
 
             Step(Tr("検査用のコピーを作っています", "Preparing a copy"), 0.06f);
+            PlatformComparison snapshot = null;
             using (var ws = AvatarWorkspace.Create(root, options.ApplyNdmf))
             {
                 report.BuildState = ws.NdmfStatus;
@@ -150,14 +153,20 @@ namespace VrcAvatarChecker
                 RunStep(Tr("基本設定", "Basics"), 0.12f, () => BasicChecks.Run(ctx), report, Step);
                 RunStep("Expression", 0.18f, () => ExpressionChecks.Run(ctx), report, Step);
                 RunStep(Tr("コンポーネント", "Components"), 0.22f, () => ComponentChecks.Run(ctx), report, Step);
+                RunStep("Modular Avatar", 0.24f, () => ModularAvatarChecks.Run(ctx), report, Step);
                 RunStep(Tr("マテリアル", "Materials"), 0.28f, () => MaterialChecks.Run(ctx), report, Step);
                 RunStep(Tr("パフォーマンス", "Performance"), 0.36f, () => PerformanceChecks.Run(ctx), report, Step);
                 RunStep(Tr("アニメーター", "Animator"), 0.44f, () => AnimatorChecks.Run(ctx), report, Step);
                 RunStep("PhysBone", 0.50f, () => PhysBoneChecks.Run(ctx), report, Step);
                 RunStep(Tr("ライティング", "Lighting"), 0.56f, () => LightingChecks.Run(ctx), report, Step);
                 RunStep(Tr("セーフティ（シェーダーブロック）", "Safety (blocked shaders)"), 0.82f, () => FallbackChecks.Run(ctx), report, Step);
+                if (options.ComparisonAvatar && ws.NdmfError == null)
+                    snapshot = new PlatformComparison(ctx.CopyDescriptor);
             }
 
+            if (snapshot != null)
+                RunStep(Tr("別プラットフォームと比較", "Compare platforms"), 0.99f,
+                    () => snapshot.Compare(root, options, report), report, Step);
             report.ApplyWarnings(options.Warnings);
             Step(Tr("完了", "Done"), 1f);
             return report;

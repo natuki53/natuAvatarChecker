@@ -54,6 +54,8 @@ namespace VrcAvatarChecker
         }
 
         private static GUIStyle _h2, _body, _bodyBold, _small, _chip, _verdict, _cardTitle;
+        private static GUIStyle _metricLabel;
+        public static GUIStyle MetricLabel => _metricLabel ?? (_metricLabel = new GUIStyle(EditorStyles.miniBoldLabel) { wordWrap = true, fixedHeight = 0 });
 
         public static GUIStyle H2 => _h2 ?? (_h2 = new GUIStyle(EditorStyles.boldLabel) { fontSize = 13, margin = new RectOffset(4, 4, 8, 4) });
         public static GUIStyle Body => _body ?? (_body = new GUIStyle(EditorStyles.wordWrappedLabel) { fontSize = 12, richText = true });

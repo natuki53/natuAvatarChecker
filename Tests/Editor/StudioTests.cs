@@ -10,6 +10,58 @@ namespace VrcAvatarChecker.Tests
     public class StudioTests
     {
         [Test]
+        public void PreviewRestoresLostReferenceButRespectsExplicitClear()
+        {
+            var path = AssetDatabase.GenerateUniqueAssetPath("Assets/PreviewTargetTest.prefab");
+            var root = new GameObject("Avatar", typeof(VRCAvatarDescriptor));
+            var window = ScriptableObject.CreateInstance<AvatarCheckerWindow>();
+            try
+            {
+                var avatar = PrefabUtility.SaveAsPrefabAsset(root, path);
+                Assert.IsNotNull(avatar);
+                window.SetTarget(avatar);
+                window.RememberPreviewTarget();
+                // Simulate the lost scene reference without closing the test runner's scene.
+                using var state = new SerializedObject(window);
+                var target = state.FindProperty("target");
+                target.objectReferenceValue = null;
+                state.ApplyModifiedPropertiesWithoutUndo();
+                window.RestorePreviewTarget();
+                state.Update();
+                Assert.AreEqual(avatar, target.objectReferenceValue);
+                window.RememberPreviewTarget();
+                window.SetTarget(null);
+                window.RestorePreviewTarget();
+                state.Update();
+                Assert.IsNull(target.objectReferenceValue);
+            }
+            finally
+            {
+                Object.DestroyImmediate(window);
+                Object.DestroyImmediate(root);
+                AssetDatabase.DeleteAsset(path);
+            }
+        }
+
+        [Test]
+        public void OpeningIssuesDirectlyShowsAllCategories()
+        {
+            var window = ScriptableObject.CreateInstance<AvatarCheckerWindow>();
+            try
+            {
+                using var state = new SerializedObject(window);
+                var category = state.FindProperty("categoryFilter");
+                Assert.AreEqual(0, category.intValue);
+                category.intValue = 3;
+                state.ApplyModifiedPropertiesWithoutUndo();
+                window.SelectTab(AvatarCheckerWindow.TabIssues);
+                state.Update();
+                Assert.AreEqual(0, category.intValue);
+            }
+            finally { Object.DestroyImmediate(window); }
+        }
+
+        [Test]
         public void AutomaticPreviewRendersOncePerPlayFrame()
         {
             var refresh = new PreviewRefresh();

@@ -109,6 +109,8 @@ namespace VrcAvatarChecker
                     .OrderBy(s => s == active ? 0 : 1).Select(s => s.path).ToList();
                 SessionState.SetString(PrevScenesKey, string.Join("|", prev));
                 SceneViewSnapshot.Save();
+                foreach (var window in Resources.FindObjectsOfTypeAll<AvatarCheckerWindow>())
+                    window.RememberPreviewTarget();
 
                 // 変更のない無題のシーンは先に閉じる（無題のシーンがあると、シーンを追加で開けないため）
                 bool canAdd = true;
@@ -190,6 +192,8 @@ namespace VrcAvatarChecker
                     EditorSceneManager.OpenScene(p, OpenSceneMode.Additive);
             }
             SceneViewSnapshot.Restore();
+            foreach (var window in Resources.FindObjectsOfTypeAll<AvatarCheckerWindow>())
+                window.RestorePreviewTarget();
         }
 
         private static GameObject FindRoot()
